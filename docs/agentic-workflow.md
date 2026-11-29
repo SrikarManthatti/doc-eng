@@ -1,0 +1,49 @@
+# Agentic workflow log
+
+This log records how AI-assisted work was directed and reviewed in this repository. Add a concise entry for each meaningful task or independently reviewable work item; it is a decision and provenance record, not a transcript or a copy of the complete generated output.
+
+For recurring work, preserve the headings in the template below. Summarize prompts and instructions rather than pasting long conversations. Quote exact wording only when it is important to reproduce a decision. Record tools and validation that were actually used, and distinguish completed checks from checks that were not run.
+
+## Entry template
+
+### YYYY-MM-DD — Short task title
+
+- **Ask:** What was requested and what outcome was needed?
+- **Output:** What was delivered, including important behavior or decisions?
+- **Agent and tools:** Which agent/tooling was used (and any delegated work)? Note when work was handled directly.
+- **Decomposition:** What steps or work units were used? Include dependencies or parallel work only when relevant.
+- **Representative steering:** Summarize the key prompt(s), constraints, and project instructions that shaped the work. Label paraphrases as paraphrases.
+- **Interventions and decisions:** Where did a person or agent narrow scope, correct direction, resolve ambiguity, or make a design choice? Write “None” if there were none.
+- **Review and verification:** How was the output inspected? List commands/checks and their outcomes; do not claim unrun checks passed.
+- **Changes:** List changed paths and a brief description of each.
+
+## Entries
+
+### 2026-11-29 — Establish initial API scaffold and developer tooling
+
+- **Ask:** Verify the project design, establish a modular-monolith Python scaffold, define the document API contract and tooling, and update the README and workflow log without implementing processing.
+- **Output:** Added a buildable FastAPI/Pydantic package, strict request/result/status schemas, a generated OpenAPI 3.1 contract, environment-backed settings, import/lint/format/type/test checks, and an in-memory configurable submission limiter. Processing routes return structured `501` responses until durable intake and worker behavior exist.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read `docs/design.md` and this workflow log before editing; used `uv`, pytest, Ruff, mypy, and import-linter.
+- **Decomposition:** Read design and current scaffold; clarified API identity placement and the required limiter policy; implemented package/config/API boundaries; generated the OpenAPI contract; wrote focused tests and updated design/README/decision documentation.
+- **Representative steering:** User instruction (summarized): “Create the project scaffold, API contract, developer tooling, and foundational docs; do not implement processing, database/queue/cloud infrastructure, or real LLM calls.” Follow-up decisions: use `trace-id` and `requestor-id` headers, and make a default five-requests-per-minute per-requestor in-memory limit configurable.
+- **Interventions and decisions:** The design originally placed `trace_id` in the body and did not define requestor identity or rate limiting. User selected header identity and the limiter policy. The contract now uses a `trace-id` header, keeps `documents` and optional `additional_info` in the body, and uses `payslips`/`invoice` and `local_filesystem`/`s3`/`gcs` enum values. To avoid false acceptance before durable writes exist, the scaffold returns `501 WORKFLOW_NOT_IMPLEMENTED`; the planned `202` remains documented.
+- **Review and verification:** `uv sync --all-groups` completed; `uv run pytest` passed (6 tests); `uv run ruff check .` and `uv run ruff format --check .` passed; `uv run mypy` passed; `uv run lint-imports` passed; `uv build` created source and wheel distributions; `uv lock --check` passed. Tests compare checked-in OpenAPI to FastAPI's generated schema. No end-to-end processing checks were run because processing is intentionally absent.
+- **Changes:**
+  - `pyproject.toml`, `uv.lock`, `.env.example`, `.gitignore` — package metadata, locked dependencies, configuration example, and generated-file ignores.
+  - `src/doceng/` — configuration, domain enums, request/response models, API entry point/routes, sliding-window limiter, and modular package boundaries.
+  - `tests/` — contract, validation, configuration, and rate-limit scaffold tests.
+  - `docs/openapi.yaml`, `docs/design.md`, `docs/decisions.md`, `README.md` — synchronized contract, scaffold boundary, decisions, setup, and checks.
+  - `docs/agentic-workflow.md` — added this task record.
+
+### 2026-11-29 — Document repository guidance and workflow logging
+
+- **Ask:** Add a recurring `agentic-workflow.md` record for AI tools, task decomposition, representative steering, interventions, output review, and changes; add `claude.md` with project-specific working guidance informed by the intent and design documents.
+- **Output:** Added this reusable log format and its first entry, plus repository guidance for Claude-assisted work.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Used workspace file reads to inspect the intent, design, architecture, decisions, operation, verification, and README material; checked the repository worktree with `git status`.
+- **Decomposition:** Read the project brief and design constraints; identify how to keep the recurring record concise; write project instructions grounded in documented scope; add this task as the first log entry.
+- **Representative steering:** User instruction (summarized): “Create `agentic-workflow.md` to record agent tools, work decomposition, representative prompts/instructions, interventions, output review, and changes as a recurring concise log. Add `claude.md` describing how to work in this repository, using `intent.md` and `design.md` as context.” Project guidance emphasized using existing patterns, making precise documentation changes, and checking the exact result.
+- **Interventions and decisions:** Treated `docs/intent.md` as the statement of scope and `docs/design.md` as the intended architecture, while instructing future work to verify the current implementation rather than assume the design plan is already implemented. Kept the workflow record as summaries rather than a full prompt transcript. No subagents were used.
+- **Review and verification:** Read the referenced project documents and repository contents before writing; reviewed both final documents and checked `git status` after editing. Documentation-only changes do not require build or test validation, and no tests or build were run.
+- **Changes:**
+  - `docs/agentic-workflow.md` — added the recurring entry template and this initial record.
+  - `claude.md` — added project-specific instructions for Claude-assisted changes.

@@ -1,0 +1,448 @@
+openapi: 3.1.0
+info:
+  title: DocEng API
+  description: Contract scaffold for asynchronous document processing.
+  version: 0.1.0
+paths:
+  /v1/document-requests:
+    post:
+      summary: Submit a document request
+      description: Requires trace-id and requestor-id headers. The initial scaffold
+        validates the contract but does not yet persist or process submissions.
+      operationId: submit_document_request_v1_document_requests_post
+      parameters:
+      - name: trace-id
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Trace-Id
+      - name: requestor-id
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+          title: Requestor-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmissionEnvelope'
+      responses:
+        '202':
+          description: Accepted after durable intake writes complete.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedResponse'
+        '409':
+          description: The trace ID is already in use.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The request does not match the contract or uses an unsupported
+            source.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: The requestor exceeded the configured submission limit.
+          headers:
+            RateLimit-Limit:
+              description: Maximum submissions allowed in the window.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Submissions remaining in the current window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest counted submission expires.
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: The document-processing workflow is not implemented.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: A required persistence component is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/document-requests/{trace_id}/status:
+    get:
+      summary: Get request status
+      description: Returns request-level and per-document processing state.
+      operationId: get_request_status_v1_document_requests__trace_id__status_get
+      parameters:
+      - name: trace_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Trace Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestStatusResponse'
+        '404':
+          description: No request exists for this trace ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The trace ID is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: The request status store is not implemented.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/document-requests/{trace_id}/result:
+    get:
+      summary: Get request result
+      description: Returns the submitted envelope with extracted_info and errors added
+        to each document, plus request-level errors.
+      operationId: get_request_result_v1_document_requests__trace_id__result_get
+      parameters:
+      - name: trace_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Trace Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResultResponse'
+        '404':
+          description: No result exists for this trace ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The trace ID is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: The request result store is not implemented.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    AcceptedResponse:
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+          title: Trace Id
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        status_url:
+          type: string
+          title: Status Url
+        result_url:
+          type: string
+          title: Result Url
+      additionalProperties: false
+      type: object
+      required:
+      - trace_id
+      - status
+      - status_url
+      - result_url
+      title: AcceptedResponse
+    ApiError:
+      properties:
+        code:
+          type: string
+          title: Code
+        category:
+          type: string
+          title: Category
+        message:
+          type: string
+          title: Message
+        retryable:
+          type: boolean
+          title: Retryable
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - category
+      - message
+      - retryable
+      title: ApiError
+    DocumentInput:
+      properties:
+        document_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Document Id
+        storage_info:
+          $ref: '#/components/schemas/StorageInfo'
+        document_type:
+          $ref: '#/components/schemas/DocumentType'
+      additionalProperties: false
+      type: object
+      required:
+      - document_id
+      - storage_info
+      - document_type
+      title: DocumentInput
+    DocumentResult:
+      properties:
+        document_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Document Id
+        storage_info:
+          $ref: '#/components/schemas/StorageInfo'
+        document_type:
+          $ref: '#/components/schemas/DocumentType'
+        extracted_info:
+          additionalProperties: true
+          type: object
+          title: Extracted Info
+        errors:
+          items:
+            $ref: '#/components/schemas/ApiError'
+          type: array
+          title: Errors
+      additionalProperties: false
+      type: object
+      required:
+      - document_id
+      - storage_info
+      - document_type
+      title: DocumentResult
+    DocumentStatus:
+      type: string
+      enum:
+      - PENDING
+      - VERIFYING
+      - CLASSIFYING
+      - EXTRACTING
+      - COMPLETED
+      - FAILED
+      - NEEDS_REVIEW
+      title: DocumentStatus
+    DocumentStatusResponse:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+        errors:
+          items:
+            $ref: '#/components/schemas/ApiError'
+          type: array
+          title: Errors
+      additionalProperties: false
+      type: object
+      required:
+      - document_id
+      - status
+      title: DocumentStatusResponse
+    DocumentType:
+      type: string
+      enum:
+      - payslips
+      - invoice
+      title: DocumentType
+    ErrorResponse:
+      properties:
+        trace_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Trace Id
+        error:
+          $ref: '#/components/schemas/ApiError'
+        issues:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ValidationIssue'
+            type: array
+          - type: 'null'
+          title: Issues
+      additionalProperties: false
+      type: object
+      required:
+      - error
+      title: ErrorResponse
+    RequestResultResponse:
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+          title: Trace Id
+        requestor_id:
+          type: string
+          title: Requestor Id
+        documents:
+          items:
+            $ref: '#/components/schemas/DocumentResult'
+          type: array
+          title: Documents
+        additional_info:
+          additionalProperties: true
+          type: object
+          title: Additional Info
+        errors:
+          items:
+            $ref: '#/components/schemas/ApiError'
+          type: array
+          title: Errors
+      additionalProperties: false
+      type: object
+      required:
+      - trace_id
+      - requestor_id
+      - documents
+      title: RequestResultResponse
+    RequestStatus:
+      type: string
+      enum:
+      - RECEIVED
+      - QUEUED
+      - PROCESSING
+      - COMPLETED
+      - FAILED
+      title: RequestStatus
+    RequestStatusResponse:
+      properties:
+        trace_id:
+          type: string
+          format: uuid
+          title: Trace Id
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        documents:
+          items:
+            $ref: '#/components/schemas/DocumentStatusResponse'
+          type: array
+          title: Documents
+        errors:
+          items:
+            $ref: '#/components/schemas/ApiError'
+          type: array
+          title: Errors
+      additionalProperties: false
+      type: object
+      required:
+      - trace_id
+      - status
+      - documents
+      title: RequestStatusResponse
+    StorageInfo:
+      properties:
+        storage_type:
+          $ref: '#/components/schemas/StorageType'
+        path:
+          type: string
+          minLength: 1
+          title: Path
+        file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: File Name
+        content_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Content Type
+      additionalProperties: false
+      type: object
+      required:
+      - storage_type
+      - path
+      title: StorageInfo
+    StorageType:
+      type: string
+      enum:
+      - local_filesystem
+      - s3
+      - gcs
+      title: StorageType
+    SubmissionEnvelope:
+      properties:
+        documents:
+          items:
+            $ref: '#/components/schemas/DocumentInput'
+          type: array
+          minItems: 1
+          title: Documents
+        additional_info:
+          additionalProperties: true
+          type: object
+          title: Additional Info
+      additionalProperties: false
+      type: object
+      required:
+      - documents
+      title: SubmissionEnvelope
+    ValidationIssue:
+      properties:
+        location:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        message:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Type
+      additionalProperties: false
+      type: object
+      required:
+      - location
+      - message
+      - type
+      title: ValidationIssue
