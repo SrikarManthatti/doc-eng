@@ -709,6 +709,9 @@ class LocalFilesystemDocumentVerifier:
                     "event": "document_verification",
                     "trace_id": str(trace_id) if trace_id else None,
                     "document_id": reference.document_id,
+                    "component": "infrastructure.verification",
+                    "stage": "verification",
+                    "outcome": "success",
                 },
             )
         else:
@@ -719,6 +722,9 @@ class LocalFilesystemDocumentVerifier:
                     "trace_id": str(trace_id) if trace_id else None,
                     "document_id": reference.document_id,
                     "error_code": outcome.error_code,
+                    "component": "infrastructure.verification",
+                    "stage": "verification",
+                    "outcome": "rejected",
                 },
             )
 
@@ -833,7 +839,18 @@ class FilesystemJobQueue:
                 os.utime(destination, None)
                 _fsync_directory(pending)
                 _fsync_directory(processing)
-                return UUID(destination.stem)
+                trace_id = UUID(destination.stem)
+                logger.info(
+                    "Filesystem queue claimed request",
+                    extra={
+                        "trace_id": str(trace_id),
+                        "component": "infrastructure.queue",
+                        "event": "queue_claimed",
+                        "stage": "queue",
+                        "outcome": "claimed",
+                    },
+                )
+                return trace_id
             return None
 
     def complete(self, trace_id: UUID) -> None:

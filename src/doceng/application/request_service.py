@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from threading import Lock
@@ -33,11 +34,13 @@ from doceng.domain.models import (
     ProcessingRecord,
     ProcessingRequest,
     ProcessingResult,
+    QueueEntry,
     StorageReference,
 )
 from doceng.domain.state_machine import transition_request
 
 RequestRecord = ProcessingRecord
+logger = logging.getLogger("doceng.application")
 
 
 class DocumentRequestService:
@@ -64,6 +67,16 @@ class DocumentRequestService:
         requestor_id: str,
         submission: dict[str, Any],
     ) -> RequestRecord:
+        logger.info(
+            "Document request submission started",
+            extra={
+                "trace_id": str(trace_id),
+                "component": "application.request",
+                "event": "submission_started",
+                "stage": "intake",
+                "outcome": "started",
+            },
+        )
         try:
             processing_request = self._to_processing_request(
                 trace_id,
@@ -172,6 +185,16 @@ class DocumentRequestService:
                     raise ServiceUnavailable() from rollback_error
                 raise ServiceUnavailable() from exc
 
+            logger.info(
+                "Document request accepted",
+                extra={
+                    "trace_id": str(trace_id),
+                    "component": "application.request",
+                    "event": "submission_accepted",
+                    "stage": "intake",
+                    "outcome": "accepted",
+                },
+            )
             return record
 
     def _rollback(self, trace_id: UUID) -> None:
@@ -200,6 +223,19 @@ class DocumentRequestService:
         if result is None:
             raise RequestNotFound(trace_id)
         return result
+
+    def queue_diagnostics(self) -> tuple[QueueEntry, ...]:
+        entries = getattr(self._queue, "entries", None)
+        if entries is None:
+            return ()
+        return tuple(entries())
+
+    def processing_failure_count(self) -> int:
+        return sum(
+            1
+            for record in self._repository.list_all()
+            if record.status is RequestStatus.FAILED
+        )
 
     def _get_request(self, trace_id: UUID) -> RequestRecord:
         request = self._repository.get(trace_id)

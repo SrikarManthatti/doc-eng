@@ -60,6 +60,23 @@ def configure_worker_logging(level: str) -> None:
         logger.addHandler(handler)
 
 
+def write_worker_heartbeat(settings: Settings) -> None:
+    directory = settings.data_root / "worker"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "heartbeat.json"
+    temporary = directory / ".heartbeat.tmp"
+    temporary.write_text(
+        json.dumps(
+            {
+                "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "status": "running",
+            }
+        ),
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
 def create_worker(settings: Settings | None = None) -> DocumentProcessingService:
     worker_settings = settings or Settings()
     queue = FilesystemJobQueue(
@@ -105,7 +122,11 @@ def main() -> None:
         "Worker started",
         extra={"event": "worker_started", "stage": "worker"},
     )
-    worker.run(stop_event, settings.worker_poll_interval_seconds)
+    worker.run(
+        stop_event,
+        settings.worker_poll_interval_seconds,
+        heartbeat_callback=lambda: write_worker_heartbeat(settings),
+    )
 
 
 if __name__ == "__main__":

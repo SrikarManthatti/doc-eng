@@ -4,6 +4,45 @@ info:
   description: Filesystem-backed intake API for asynchronous document processing.
   version: 0.1.0
 paths:
+  /health:
+    get:
+      summary: Basic application health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /ready:
+    get:
+      summary: Worker and pipeline readiness
+      operationId: readiness_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+  /v1/diagnostics:
+    get:
+      summary: Safe operational diagnostics
+      operationId: diagnostics_v1_diagnostics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationalDiagnostics'
   /v1/document-requests:
     post:
       summary: Submit a document request
@@ -325,6 +364,129 @@ components:
       required:
       - error
       title: ErrorResponse
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+        service:
+          type: string
+          const: doceng
+          title: Service
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      - service
+      title: HealthResponse
+    OperationalDiagnostics:
+      properties:
+        worker_status:
+          type: string
+          enum:
+          - running
+          - stale
+          - missing
+          title: Worker Status
+        worker_heartbeat_age_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Worker Heartbeat Age Seconds
+        queue:
+          $ref: '#/components/schemas/QueueDiagnostics'
+        pending_requests:
+          type: integer
+          title: Pending Requests
+        processing_failures:
+          type: integer
+          title: Processing Failures
+        recovery_events:
+          type: integer
+          title: Recovery Events
+        rate_limit:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Rate Limit
+        runtime:
+          $ref: '#/components/schemas/RuntimeConfiguration'
+      additionalProperties: false
+      type: object
+      required:
+      - worker_status
+      - worker_heartbeat_age_seconds
+      - queue
+      - pending_requests
+      - processing_failures
+      - recovery_events
+      - rate_limit
+      - runtime
+      title: OperationalDiagnostics
+    QueueDiagnostics:
+      properties:
+        capacity:
+          type: integer
+          title: Capacity
+        pending:
+          type: integer
+          title: Pending
+        processing:
+          type: integer
+          title: Processing
+        completed:
+          type: integer
+          title: Completed
+        dead_letter:
+          type: integer
+          title: Dead Letter
+        remaining_capacity:
+          type: integer
+          title: Remaining Capacity
+      additionalProperties: false
+      type: object
+      required:
+      - capacity
+      - pending
+      - processing
+      - completed
+      - dead_letter
+      - remaining_capacity
+      title: QueueDiagnostics
+    ReadinessResponse:
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+          - not_ready
+          title: Status
+        worker_status:
+          type: string
+          enum:
+          - running
+          - stale
+          - missing
+          title: Worker Status
+        queue_available:
+          type: boolean
+          title: Queue Available
+        persistence_available:
+          type: boolean
+          title: Persistence Available
+        input_available:
+          type: boolean
+          title: Input Available
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      - worker_status
+      - queue_available
+      - persistence_available
+      - input_available
+      title: ReadinessResponse
     RequestResultResponse:
       properties:
         trace_id:
@@ -389,6 +551,52 @@ components:
       - status
       - documents
       title: RequestStatusResponse
+    RuntimeConfiguration:
+      properties:
+        max_document_size_bytes:
+          type: integer
+          title: Max Document Size Bytes
+        max_request_size_bytes:
+          type: integer
+          title: Max Request Size Bytes
+        max_documents:
+          type: integer
+          title: Max Documents
+        max_queue_capacity:
+          type: integer
+          title: Max Queue Capacity
+        max_processing_attempts:
+          type: integer
+          title: Max Processing Attempts
+        processing_stale_threshold_seconds:
+          type: number
+          title: Processing Stale Threshold Seconds
+        worker_poll_interval_seconds:
+          type: number
+          title: Worker Poll Interval Seconds
+        rate_limit_requests:
+          type: integer
+          title: Rate Limit Requests
+        rate_limit_window_seconds:
+          type: integer
+          title: Rate Limit Window Seconds
+        log_level:
+          type: string
+          title: Log Level
+      additionalProperties: false
+      type: object
+      required:
+      - max_document_size_bytes
+      - max_request_size_bytes
+      - max_documents
+      - max_queue_capacity
+      - max_processing_attempts
+      - processing_stale_threshold_seconds
+      - worker_poll_interval_seconds
+      - rate_limit_requests
+      - rate_limit_window_seconds
+      - log_level
+      title: RuntimeConfiguration
     StorageInfo:
       properties:
         storage_type:
@@ -426,8 +634,8 @@ components:
           items:
             $ref: '#/components/schemas/DocumentInput'
           type: array
-          minItems: 1
           maxItems: 100
+          minItems: 1
           title: Documents
         additional_info:
           additionalProperties: true

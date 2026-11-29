@@ -1,5 +1,6 @@
 import errno
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -456,13 +457,22 @@ class DocumentProcessingService:
             self._handle_technical_failure(record, exc)
         return True
 
-    def run(self, stop_event: Event, poll_interval: float = 1.0) -> None:
+    def run(
+        self,
+        stop_event: Event,
+        poll_interval: float = 1.0,
+        heartbeat_callback: Callable[[], None] | None = None,
+    ) -> None:
         if poll_interval <= 0:
             raise ValueError("poll_interval must be positive")
         self.recover()
+        if heartbeat_callback is not None:
+            heartbeat_callback()
         while not stop_event.is_set():
             if not self.process_next():
                 stop_event.wait(poll_interval)
+            if heartbeat_callback is not None:
+                heartbeat_callback()
 
     def _process(self, record: ProcessingRecord) -> None:
         trace_id = record.trace_id

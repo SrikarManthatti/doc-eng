@@ -1,3 +1,5 @@
+import json
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -6,6 +8,7 @@ import yaml
 from httpx import ASGITransport, AsyncClient
 from pypdf import PdfWriter
 
+from doceng.api.logging import JsonLogFormatter
 from doceng.bootstrap import create_app
 from doceng.config import Settings
 
@@ -311,3 +314,59 @@ async def test_unknown_trace_id_returns_not_found() -> None:
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "request_not_found"
+
+
+@pytest.mark.anyio
+async def test_health_readiness_and_safe_diagnostics(tmp_path) -> None:
+    settings = Settings(
+        data_root=tmp_path,
+        input_root=tmp_path / "input",
+        max_queue_capacity=7,
+        rate_limit_requests=2,
+    )
+    app = create_app(settings)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        health = await client.get("/health")
+        readiness_before_worker = await client.get("/ready")
+        diagnostics = await client.get("/v1/diagnostics")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "service": "doceng"}
+    assert readiness_before_worker.status_code == 503
+    assert readiness_before_worker.json()["worker_status"] == "missing"
+    assert diagnostics.status_code == 200
+    assert diagnostics.json()["queue"]["capacity"] == 7
+    assert diagnostics.json()["rate_limit"] == {
+        "requests": 2,
+        "window_seconds": 60,
+    }
+    assert "data_root" not in diagnostics.json()["runtime"]
+
+
+def test_application_logs_are_structured_and_correlate_by_trace_and_document() -> None:
+    record = logging.LogRecord(
+        "doceng.application",
+        logging.INFO,
+        __file__,
+        1,
+        "document stage completed",
+        (),
+        None,
+    )
+    record.trace_id = "11111111-1111-1111-1111-111111111111"
+    record.document_id = "invoice-1"
+    record.event = "document_completed"
+    record.stage = "validation"
+    record.outcome = "success"
+
+    payload = json.loads(JsonLogFormatter().format(record))
+
+    assert payload["logger"] == "doceng.application"
+    assert payload["trace_id"].endswith("111111111111")
+    assert payload["document_id"] == "invoice-1"
+    assert payload["event"] == "document_completed"
+    assert payload["stage"] == "validation"
+    assert payload["outcome"] == "success"

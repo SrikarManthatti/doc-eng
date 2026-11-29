@@ -147,6 +147,7 @@ def create_app(
         ),
     )
     app.state.document_request_service = request_service
+    app.state.settings = app_settings
     app.include_router(router)
     app.add_middleware(
         RateLimitMiddleware,

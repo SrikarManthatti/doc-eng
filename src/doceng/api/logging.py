@@ -16,11 +16,26 @@ class JsonLogFormatter(logging.Formatter):
             .replace("+00:00", "Z"),
             "level": record.levelname,
             "logger": record.name,
+            "component": getattr(record, "component", record.name),
             "message": record.getMessage(),
             "trace_id": getattr(record, "trace_id", trace_id_context.get()),
             "requestor_id": getattr(record, "requestor_id", requestor_id_context.get()),
+            "document_id": getattr(record, "document_id", None),
         }
-        for field in ("event", "method", "path", "status_code"):
+        for field in (
+            "event",
+            "stage",
+            "method",
+            "path",
+            "status",
+            "status_code",
+            "outcome",
+            "attempt",
+            "category",
+            "duration_seconds",
+            "error_code",
+            "error_type",
+        ):
             if hasattr(record, field):
                 log_entry[field] = getattr(record, field)
         if record.exc_info:
