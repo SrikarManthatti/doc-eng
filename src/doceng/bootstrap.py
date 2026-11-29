@@ -3,7 +3,6 @@ from fastapi import FastAPI
 from doceng.api.main import create_app as create_api_app
 from doceng.application.request_service import DocumentRequestService
 from doceng.config import Settings
-from doceng.infrastructure.document_verification import LocalPdfDocumentVerifier
 from doceng.infrastructure.filesystem import (
     FilesystemAuditWriter,
     FilesystemJobQueue,

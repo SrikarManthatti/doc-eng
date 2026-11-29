@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     max_request_size_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
     max_documents: int = Field(default=100, gt=0)
     max_queue_capacity: int = Field(default=100, gt=0)
+    max_processing_attempts: int = Field(default=3, gt=0)
+    worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
     rate_limit_requests: int = Field(default=5, gt=0)
     rate_limit_window_seconds: int = Field(default=60, gt=0)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

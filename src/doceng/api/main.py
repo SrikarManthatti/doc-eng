@@ -142,7 +142,9 @@ def create_app(
     app = FastAPI(
         title="DocEng API",
         version="0.1.0",
-        description="In-process intake API for asynchronous document processing.",
+        description=(
+            "Filesystem-backed intake API for asynchronous document processing."
+        ),
     )
     app.state.document_request_service = request_service
     app.include_router(router)
