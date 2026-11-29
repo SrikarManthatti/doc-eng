@@ -1,44 +1,24 @@
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, Depends, Header, status
 
+from doceng.api.dependencies import get_request_service
 from doceng.api.schemas import (
     AcceptedResponse,
+    DocumentResult,
+    DocumentStatusResponse,
     ErrorResponse,
     RequestResultResponse,
     RequestStatusResponse,
     SubmissionEnvelope,
 )
+from doceng.application.request_service import (
+    DocumentRequestService,
+    pending_document_statuses,
+)
 
 router = APIRouter()
-
-
-class ApiException(Exception):
-    def __init__(
-        self,
-        *,
-        status_code: int,
-        code: str,
-        category: str,
-        message: str,
-        retryable: bool,
-    ) -> None:
-        self.status_code = status_code
-        self.code = code
-        self.category = category
-        self.message = message
-        self.retryable = retryable
-
-
-def _workflow_unavailable() -> ApiException:
-    return ApiException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        code="WORKFLOW_NOT_IMPLEMENTED",
-        category="not_implemented",
-        message="Document processing is not available in this scaffold.",
-        retryable=False,
-    )
 
 
 @router.post(
@@ -47,7 +27,7 @@ def _workflow_unavailable() -> ApiException:
     response_model=AcceptedResponse,
     responses={
         status.HTTP_202_ACCEPTED: {
-            "description": "Accepted after durable intake writes complete."
+            "description": "Accepted into the bounded in-process request queue."
         },
         status.HTTP_409_CONFLICT: {
             "model": ErrorResponse,
@@ -56,7 +36,7 @@ def _workflow_unavailable() -> ApiException:
         422: {
             "model": ErrorResponse,
             "description": (
-                "The request does not match the contract or uses an unsupported source."
+                "The request does not match the contract, or the source is unsupported."
             ),
         },
         status.HTTP_429_TOO_MANY_REQUESTS: {
@@ -83,19 +63,15 @@ def _workflow_unavailable() -> ApiException:
                 },
             },
         },
-        status.HTTP_501_NOT_IMPLEMENTED: {
-            "model": ErrorResponse,
-            "description": "The document-processing workflow is not implemented.",
-        },
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "model": ErrorResponse,
-            "description": "A required persistence component is unavailable.",
+            "description": "The in-memory request queue is at capacity.",
         },
     },
     summary="Submit a document request",
     description=(
-        "Requires trace-id and requestor-id headers. The initial scaffold validates "
-        "the contract but does not yet persist or process submissions."
+        "Requires trace-id and requestor-id headers. Accepted requests are queued "
+        "in process for later worker implementation."
     ),
 )
 async def submit_document_request(
@@ -104,10 +80,37 @@ async def submit_document_request(
     requestor_id: Annotated[
         str, Header(alias="requestor-id", min_length=1, max_length=128)
     ],
+    service: Annotated[DocumentRequestService, Depends(get_request_service)],
 ) -> AcceptedResponse:
-    raise _workflow_unavailable()
+    request = service.submit(
+        trace_id=trace_id,
+        requestor_id=requestor_id,
+        submission=envelope.model_dump(mode="json"),
+    )
+    return AcceptedResponse(
+        trace_id=request.trace_id,
+        status=request.status,
+        status_url=f"/v1/document-requests/{trace_id}/status",
+        result_url=f"/v1/document-requests/{trace_id}/result",
+    )
 
 
+@router.get(
+    "/v1/document-requests/{trace_id}",
+    response_model=RequestStatusResponse,
+    responses={
+        status.HTTP_404_NOT_FOUND: {
+            "model": ErrorResponse,
+            "description": "No request exists for this trace ID.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "The trace ID is not a UUID.",
+        },
+    },
+    summary="Get request status",
+    description="Returns request-level and per-document processing state.",
+)
 @router.get(
     "/v1/document-requests/{trace_id}/status",
     response_model=RequestStatusResponse,
@@ -120,16 +123,23 @@ async def submit_document_request(
             "model": ErrorResponse,
             "description": "The trace ID is not a UUID.",
         },
-        status.HTTP_501_NOT_IMPLEMENTED: {
-            "model": ErrorResponse,
-            "description": "The request status store is not implemented.",
-        },
     },
     summary="Get request status",
     description="Returns request-level and per-document processing state.",
 )
-async def get_request_status(trace_id: UUID) -> RequestStatusResponse:
-    raise _workflow_unavailable()
+async def get_request_status(
+    trace_id: UUID,
+    service: Annotated[DocumentRequestService, Depends(get_request_service)],
+) -> RequestStatusResponse:
+    request = service.get_status(trace_id)
+    return RequestStatusResponse(
+        trace_id=request.trace_id,
+        status=request.status,
+        documents=[
+            DocumentStatusResponse(document_id=document_id, status=document_status)
+            for document_id, document_status in pending_document_statuses(request)
+        ],
+    )
 
 
 @router.get(
@@ -144,10 +154,6 @@ async def get_request_status(trace_id: UUID) -> RequestStatusResponse:
             "model": ErrorResponse,
             "description": "The trace ID is not a UUID.",
         },
-        status.HTTP_501_NOT_IMPLEMENTED: {
-            "model": ErrorResponse,
-            "description": "The request result store is not implemented.",
-        },
     },
     summary="Get request result",
     description=(
@@ -155,5 +161,20 @@ async def get_request_status(trace_id: UUID) -> RequestStatusResponse:
         "to each document, plus request-level errors."
     ),
 )
-async def get_request_result(trace_id: UUID) -> RequestResultResponse:
-    raise _workflow_unavailable()
+async def get_request_result(
+    trace_id: UUID,
+    service: Annotated[DocumentRequestService, Depends(get_request_service)],
+) -> RequestResultResponse:
+    request = service.get_result(trace_id)
+    submission: dict[str, Any] = request.submission
+    return RequestResultResponse(
+        trace_id=request.trace_id,
+        requestor_id=request.requestor_id,
+        documents=[
+            DocumentResult.model_validate(
+                {**document, "extracted_info": {}, "errors": []}
+            )
+            for document in submission["documents"]
+        ],
+        additional_info=submission["additional_info"],
+    )

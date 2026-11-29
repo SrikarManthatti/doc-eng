@@ -1,8 +1,9 @@
 # DocEng
 
-DocEng is a local-first, asynchronous document-processing project. This repository
-currently contains the initial modular-monolith scaffold and API contract. It does
-not yet persist submissions or process documents.
+DocEng is a local-first, asynchronous document-processing project. The FastAPI
+intake API accepts requests into a bounded, in-memory queue and exposes status and
+result polling. Request state is process-local and is lost when the API restarts.
+There is no worker or document-processing pipeline yet.
 
 ## Architecture and scope
 
@@ -10,20 +11,20 @@ The package is organized around the boundaries in [the design](docs/design.md):
 
 - `domain` contains shared document and lifecycle types.
 - `api` contains the FastAPI application, request/response models, and HTTP contract.
-- `application` contains application policies, currently the submission rate limiter.
-- `infrastructure` is reserved for filesystem and other adapters.
+- `application` contains request intake, polling, queue-capacity, and rate-limit policies.
+- `infrastructure` contains the in-memory request store and bounded queue adapters.
 - `worker` is reserved for the separate processing process.
 
-The submission and polling routes publish their contract. Valid requests return a
-structured `501 WORKFLOW_NOT_IMPLEMENTED` response until the filesystem queue,
-ledger, and processing workflow are built; invalid submissions still receive
-validation errors and submission attempts are rate-limited. No processing success
-is implied.
-There is no database, broker, cloud client, real LLM integration, authentication,
-or document-processing pipeline in this scaffold.
+The API validates requests, rejects duplicate trace IDs, applies per-requestor
+rate limits, and accepts requests with `202 Accepted` while queue capacity remains.
+Accepted requests stay in `QUEUED`/`PENDING`; results contain no extracted data.
+The queue and request store are in-memory adapters for local API use and tests, not
+durable infrastructure. There is no database, broker, cloud client, real LLM
+integration, authentication, classification, extraction, or document-processing
+pipeline.
 
 The checked-in OpenAPI 3.1 contract is
-[docs/openapi.yaml](docs/openapi.yaml). FastAPI serves the generated contract at
+[openapi/openapi.yaml](openapi/openapi.yaml). FastAPI serves the generated contract at
 `/openapi.json` and Swagger UI at `/docs`.
 
 ## Requirements and setup
@@ -40,12 +41,12 @@ uv sync --all-groups
 Start the API:
 
 ```bash
-uv run uvicorn doceng.api.main:app --reload
+uv run uvicorn doceng.bootstrap:app --reload
 ```
 
-The local API is available at `http://127.0.0.1:8000`. Processing routes are
-intentionally not operational yet; `/docs` and `/openapi.json` are available for
-contract inspection.
+The local API is available at `http://127.0.0.1:8000`. Intake and polling work
+against process-local state; no worker consumes requests, and no document
+processing is performed.
 
 ## API contract
 
@@ -63,21 +64,23 @@ contract values are `local_filesystem`, `s3`, and `gcs` for storage and `payslip
 and `invoice` for document type. S3 and GCS are contract values only; no connectors
 are implemented.
 
-The planned acceptance response is `202` with the trace ID and status/result URLs.
-The scaffold currently returns `501` until submission is backed by durable queue
-and ledger writes. Duplicate document IDs and malformed input receive a structured
-`422`; the contract defines `409` for duplicate trace IDs. Errors use a stable
-`error` object containing `code`, `category`, `message`, and `retryable`.
+The acceptance response is `202` with the trace ID and status/result URLs. Duplicate
+trace IDs return `409` with `trace_id_already_exists`; duplicate document IDs,
+invalid references, unsupported storage types, and malformed input receive
+structured `422` responses. A full in-memory queue returns structured `503`.
+Errors use a stable `error` object containing `code`, `category`, `message`, and
+`retryable`.
 
 Polling contracts:
 
+- `GET /v1/document-requests/{trace_id}` (status)
 - `GET /v1/document-requests/{trace_id}/status`
 - `GET /v1/document-requests/{trace_id}/result`
 
 The result contract echoes the submitted envelope and adds `extracted_info` and
-document-level `errors` to every document, plus request-level `errors`. The status
-and result routes also return `501` until workflow persistence is implemented.
-Results must not reveal absolute local paths.
+document-level `errors` to every document, plus request-level `errors`. Until a
+worker is implemented, status reports `QUEUED` and `PENDING`, while `extracted_info`
+and errors are empty. Results must not reveal absolute local paths.
 
 Submissions are limited to 5 requests per 60 seconds per `requestor-id` by an
 in-memory sliding window. Responses include `RateLimit-Limit`,
@@ -95,13 +98,21 @@ local `.env` file:
 | --- | --- | --- |
 | `DOCENG_DATA_ROOT` | `./var/doceng` | Future filesystem state root. |
 | `DOCENG_INPUT_ROOT` | `./var/doceng/input` | Future allowed local input root. |
-| `DOCENG_MAX_DOCUMENT_SIZE_BYTES` | `10485760` | Configured per-document size ceiling. |
-| `DOCENG_MAX_REQUEST_SIZE_BYTES` | `26214400` | Configured aggregate size ceiling. |
+| `DOCENG_MAX_DOCUMENT_SIZE_BYTES` | `1048576` | Per-document byte ceiling for the future verification component (1 MiB). |
+| `DOCENG_MAX_REQUEST_SIZE_BYTES` | `10485760` | Aggregate referenced-document byte ceiling for verification (10 MiB). |
+| `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum number of requests held in the in-memory queue. |
 | `DOCENG_RATE_LIMIT_REQUESTS` | `5` | Submission requests allowed in the configured window. |
 | `DOCENG_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding-window duration. |
+| `DOCENG_LOG_LEVEL` | `INFO` | Minimum level for structured JSON application logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`). |
 
-File-size settings establish configuration only; file verification and enforcement
-belong to the not-yet-implemented intake workflow.
+The API does not resolve or inspect document files. The configured byte ceilings
+are available to the future verification component, which must enforce actual file
+sizes. Intake validates relative local references and rejects traversal paths;
+S3/GCS values remain in the schema but are not supported.
+
+Application logs are written as JSON to stderr. Each request log includes the
+`trace_id` from the request header or polling URL, and `requestor_id` from its
+header; unavailable identities are emitted as `null`.
 
 ## Developer checks
 

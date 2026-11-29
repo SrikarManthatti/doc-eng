@@ -5,10 +5,10 @@ import pytest
 import yaml
 from httpx import ASGITransport, AsyncClient
 
-from doceng.api.main import create_app
+from doceng.bootstrap import create_app
 from doceng.config import Settings
 
-OPENAPI_PATH = Path(__file__).parents[2] / "docs" / "openapi.yaml"
+OPENAPI_PATH = Path(__file__).parents[2] / "openapi" / "openapi.yaml"
 
 
 def _submission_body() -> dict[str, object]:
@@ -41,12 +41,14 @@ def test_checked_in_openapi_matches_fastapi_contract() -> None:
     assert checked_in == create_app().openapi()
 
     post = checked_in["paths"]["/v1/document-requests"]["post"]
+    assert "/v1/document-requests/{trace_id}" in checked_in["paths"]
     headers = {parameter["name"] for parameter in post["parameters"]}
     schemas = checked_in["components"]["schemas"]
     result_document_fields = schemas["DocumentResult"]["properties"]
 
     assert headers == {"trace-id", "requestor-id"}
-    assert {"202", "409", "422", "429", "501"} <= post["responses"].keys()
+    assert {"202", "409", "422", "429", "503"} <= post["responses"].keys()
+    assert "501" not in post["responses"]
     assert schemas["StorageType"]["enum"] == ["local_filesystem", "s3", "gcs"]
     assert schemas["DocumentType"]["enum"] == ["payslips", "invoice"]
     assert {"extracted_info", "errors"} <= result_document_fields.keys()
@@ -74,11 +76,135 @@ async def test_duplicate_document_ids_have_structured_validation_error() -> None
 
 
 @pytest.mark.anyio
+async def test_valid_submission_is_accepted_and_polling_uses_services() -> None:
+    trace_id = uuid4()
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://test",
+    ) as client:
+        accepted = await client.post(
+            "/v1/document-requests",
+            headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
+            json=_submission_body(),
+        )
+        status_response = await client.get(f"/v1/document-requests/{trace_id}/status")
+        status_alias = await client.get(f"/v1/document-requests/{trace_id}")
+        result_response = await client.get(f"/v1/document-requests/{trace_id}/result")
+
+    assert accepted.status_code == 202
+    assert accepted.json() == {
+        "trace_id": str(trace_id),
+        "status": "QUEUED",
+        "status_url": f"/v1/document-requests/{trace_id}/status",
+        "result_url": f"/v1/document-requests/{trace_id}/result",
+    }
+    assert status_response.status_code == 200
+    assert status_alias.status_code == 200
+    assert status_response.json()["status"] == "QUEUED"
+    assert status_response.json()["documents"] == [
+        {"document_id": "invoice-1", "status": "PENDING", "errors": []}
+    ]
+    assert result_response.status_code == 200
+    assert result_response.json()["documents"][0]["extracted_info"] == {}
+    assert result_response.json()["errors"] == []
+
+
+@pytest.mark.anyio
+async def test_duplicate_trace_id_returns_structured_conflict() -> None:
+    app = create_app()
+    trace_id = uuid4()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        first = await client.post(
+            "/v1/document-requests",
+            headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
+            json=_submission_body(),
+        )
+        duplicate = await client.post(
+            "/v1/document-requests",
+            headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
+            json=_submission_body(),
+        )
+
+    assert first.status_code == 202
+    assert duplicate.status_code == 409
+    assert duplicate.json()["trace_id"] == str(trace_id)
+    assert duplicate.json()["error"]["code"] == "trace_id_already_exists"
+
+
+@pytest.mark.anyio
+async def test_invalid_document_reference_returns_validation_error() -> None:
+    body = _submission_body()
+    body["documents"][0]["storage_info"]["path"] = "../outside.pdf"
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/v1/document-requests",
+            headers=_headers(),
+            json=body,
+        )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "REQUEST_VALIDATION_ERROR"
+    assert response.json()["issues"]
+
+
+@pytest.mark.anyio
+async def test_unimplemented_storage_type_returns_validation_error() -> None:
+    body = _submission_body()
+    body["documents"][0]["storage_info"]["storage_type"] = "s3"
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/v1/document-requests",
+            headers=_headers(),
+            json=body,
+        )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "REQUEST_VALIDATION_ERROR"
+    assert response.json()["issues"]
+
+
+@pytest.mark.anyio
+async def test_queue_capacity_rejection_is_structured_and_configurable() -> None:
+    app = create_app(Settings(max_queue_capacity=1))
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        accepted = await client.post(
+            "/v1/document-requests",
+            headers=_headers(),
+            json=_submission_body(),
+        )
+        rejected = await client.post(
+            "/v1/document-requests",
+            headers=_headers(),
+            json=_submission_body(),
+        )
+
+    assert accepted.status_code == 202
+    assert rejected.status_code == 503
+    assert rejected.json()["error"]["code"] == "queue_capacity_exceeded"
+    assert rejected.json()["error"]["retryable"] is True
+
+
+@pytest.mark.anyio
 async def test_rate_limit_is_configurable_per_requestor() -> None:
     app = create_app(
         Settings(
-            rate_limit_requests=2,
+            rate_limit_requests=1,
             rate_limit_window_seconds=60,
+            max_queue_capacity=10,
         )
     )
     async with AsyncClient(
@@ -86,11 +212,6 @@ async def test_rate_limit_is_configurable_per_requestor() -> None:
         base_url="http://test",
     ) as client:
         first = await client.post(
-            "/v1/document-requests",
-            headers=_headers("requestor-a"),
-            json=_submission_body(),
-        )
-        second = await client.post(
             "/v1/document-requests",
             headers=_headers("requestor-a"),
             json=_submission_body(),
@@ -106,36 +227,21 @@ async def test_rate_limit_is_configurable_per_requestor() -> None:
             json=_submission_body(),
         )
 
-    assert first.status_code == second.status_code == 501
-    assert first.headers["ratelimit-limit"] == "2"
-    assert second.headers["ratelimit-remaining"] == "0"
+    assert first.status_code == 202
+    assert first.headers["ratelimit-limit"] == "1"
     assert blocked.status_code == 429
     assert blocked.headers["retry-after"]
     assert blocked.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
-    assert separate_requestor.status_code == 501
+    assert separate_requestor.status_code == 202
 
 
 @pytest.mark.anyio
-async def test_submission_and_polling_routes_are_explicitly_unimplemented() -> None:
+async def test_unknown_trace_id_returns_not_found() -> None:
     async with AsyncClient(
         transport=ASGITransport(app=create_app()),
         base_url="http://test",
     ) as client:
-        trace_id = uuid4()
-        submit = await client.post(
-            "/v1/document-requests",
-            headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
-            json=_submission_body(),
-        )
-        status_response = await client.get(
-            f"/v1/document-requests/{trace_id}/status",
-        )
-        result_response = await client.get(
-            f"/v1/document-requests/{trace_id}/result",
-        )
+        response = await client.get(f"/v1/document-requests/{uuid4()}/status")
 
-    assert submit.status_code == 501
-    assert submit.json()["trace_id"] == str(trace_id)
-    assert status_response.status_code == result_response.status_code == 501
-    assert status_response.json()["trace_id"] == result_response.json()["trace_id"]
-    assert status_response.json()["trace_id"] == str(trace_id)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "request_not_found"
