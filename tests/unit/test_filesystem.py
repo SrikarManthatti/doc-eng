@@ -127,9 +127,8 @@ def test_audit_events_append_with_model_and_token_information(tmp_path) -> None:
         stage="classification",
         llm_request={"prompt": "classify"},
         llm_response={"type": "invoice"},
-        model_provider="mock",
         model_name="deterministic-classifier",
-        model_version="1",
+        model_parameters={"mode": "deterministic", "version": "1"},
         token_info={"input": 12, "output": 4, "total": 16, "estimated": True},
     )
 
@@ -139,7 +138,7 @@ def test_audit_events_append_with_model_and_token_information(tmp_path) -> None:
     lines = (tmp_path / "audit" / f"{trace_id}.jsonl").read_text().splitlines()
     assert len(lines) == 2
     payload = json.loads(lines[0])
-    assert payload["model_provider"] == "mock"
     assert payload["model_name"] == "deterministic-classifier"
+    assert payload["model_parameters"]["version"] == "1"
     assert payload["llm_request"] == {"prompt": "classify"}
     assert payload["token_info"]["total"] == 16

@@ -19,10 +19,24 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Simplify audit model identity fields
+
+- **Ask:** Update `AuditEvent` so model identity is represented by `model_name` only; remove the separate provider and version fields.
+- **Output:** Removed `model_provider` and `model_version` from the audit event. `model_parameters` remains available for supplementary model settings or version metadata.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without delegation. Read the relevant domain model, persistence test, and workflow entry.
+- **Decomposition:** Updated the audit model, adjusted its serialization assertion test, and aligned the earlier persistence entry with the final field set.
+- **Representative steering:** User instruction (summarized): keep only `model_name` rather than separate provider/name/version fields; model parameters are sufficient for the remaining information.
+- **Interventions and decisions:** None.
+- **Review and verification:** `uv run pytest tests/unit/test_filesystem.py` passed (3 tests); Ruff lint and formatting checks passed for the touched Python files; `uv run mypy` and `git diff --check` passed. A Python-source search confirmed there were no remaining `model_provider` or `model_version` references.
+- **Changes:**
+  - `src/doceng/domain/models.py` — removed provider and version fields from `AuditEvent`.
+  - `tests/unit/test_filesystem.py` — validates persisted model name and parameters.
+  - `docs/agentic-workflow.md` — recorded the decision and aligned the filesystem-adapter entry.
+
 ### 2026-11-29 — Implement filesystem persistence adapters
 
 - **Ask:** Implement filesystem-backed ledger, queue, result, and audit adapters from the design, wire the application/API interfaces, preserve unique trace IDs and safe single-consumer claims, and update user-facing documentation.
-- **Output:** Added atomic JSON ledger/result persistence, a directory queue with atomic pending-to-processing claims and terminal directories, an append-only per-trace JSONL audit writer, persisted result retrieval, and filesystem-backed API composition. Audit events include request/response payloads, model provider/name/version/parameters, token information, and stage metadata.
+- **Output:** Added atomic JSON ledger/result persistence, a directory queue with atomic pending-to-processing claims and terminal directories, an append-only per-trace JSONL audit writer, persisted result retrieval, and filesystem-backed API composition. Audit events include request/response payloads, a model name and parameters, token information, and stage metadata.
 - **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read this workflow log first, then the design, OpenAPI contract, ports, domain/application/API code, configuration, tests, and current README.
 - **Decomposition:** Implemented adapters and persistence serialization; updated application ports and request/result handling; wired configured storage at bootstrap; added adapter round-trip, queue-claim, audit metadata, and API restart persistence tests; synchronized README and OpenAPI.
 - **Representative steering:** User instruction (summarized): implement only filesystem persistence with safe atomic writes and paths derived from identifiers/configuration; keep ledger, queue, result, and audit responsibilities separate; do not add databases, cloud/external providers, or unnecessary abstractions; ask about audit decisions. User follow-up requested model identity in audit records.

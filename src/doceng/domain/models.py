@@ -187,9 +187,7 @@ class AuditEvent:
     attempt: int = 0
     llm_request: dict[str, Any] | None = None
     llm_response: dict[str, Any] | None = None
-    model_provider: str | None = None
     model_name: str | None = None
-    model_version: str | None = None
     model_parameters: dict[str, Any] = field(default_factory=dict)
     token_info: dict[str, int | bool] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
