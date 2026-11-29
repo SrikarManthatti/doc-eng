@@ -117,6 +117,15 @@ def test_directory_queue_claim_is_single_and_moves_to_completed(tmp_path) -> Non
     assert (tmp_path / "queue" / "completed" / f"{trace_id}.json").exists()
 
 
+def test_queue_capacity_includes_persisted_processing_claims(tmp_path) -> None:
+    queue = FilesystemJobQueue(tmp_path, capacity=1)
+    trace_id = uuid4()
+    assert queue.try_enqueue(trace_id)
+    assert queue.claim_next() == trace_id
+
+    assert not queue.try_enqueue(uuid4())
+
+
 def test_audit_events_append_with_model_and_token_information(tmp_path) -> None:
     trace_id = uuid4()
     writer = FilesystemAuditWriter(tmp_path)
