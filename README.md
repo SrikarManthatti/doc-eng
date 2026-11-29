@@ -2,9 +2,9 @@
 
 DocEng is a local-first, asynchronous document-processing project. The FastAPI
 intake API verifies and durably queues local documents under the configured data
-root. A separate single-consumer worker verifies and classifies documents,
-persists results, and records append-only audit events. No real model or external
-service is called.
+root. A separate single-consumer worker verifies, classifies,
+routes through versioned mock extraction schemas, validates results, and records
+append-only audit events. No real model or external service is called.
 
 ## Architecture and scope
 
@@ -36,12 +36,31 @@ IDs return `409` without overwriting existing state.
 
 The worker claims one request at a time, re-verifies documents, and invokes a
 deterministic classifier. The classifier recognizes the simple invoice and
-payslip terms represented by the YAML files in [prompts/classification](prompts/classification);
-unrecognized or mismatched documents complete with a review finding. Classification
-audit entries contain mock prompt/response evidence, estimated token counts, and
-duration. No extraction logic is implemented. Only local PDF files are supported;
-S3/GCS remain contract values without adapters. The filesystem queue is designed
-for one worker, not distributed consumers or exactly-once execution.
+payslip terms represented by the YAML files in [prompts/classification](prompts/classification).
+The classifier category, not the caller's declared type, selects the extraction
+schema and fields. A declared/classified mismatch still extracts using the
+classified category and completes with a review finding. Unclassified and
+unsupported categories stop before extraction. Schema findings require review
+without becoming technical failures.
+
+The mock registry supports:
+
+| Category | Required fields | Optional fields |
+| --- | --- | --- |
+| `invoice` | `invoice_number` (non-empty string), `invoice_date` (ISO date), `total_amount` (decimal string), `currency` (three uppercase letters) | `supplier_reference` (non-empty string) |
+| `payslips` | `employee_name` (non-empty string), `pay_period` (`YYYY-MM`), `gross_pay` and `net_pay` (decimal strings), `currency` (three uppercase letters) | `department` (non-empty string) |
+
+These are synthetic demonstration schemas. Validation checks required fields,
+types, and formats only; no undocumented arithmetic, tax, payroll, or other
+business policy is applied. The deterministic mock uses labeled content markers
+when present and otherwise emits synthetic fixture values. Audit entries record
+versioned mock prompt/response payloads, estimated token counts, duration,
+`trace_id`, and `document_id`. No extraction logic invokes a model, provider, or
+network service.
+
+Only local PDF files are supported; S3/GCS remain contract values without
+adapters. The filesystem queue is designed for one worker, not distributed
+consumers or exactly-once execution.
 
 The checked-in OpenAPI 3.1 contract is
 [openapi/openapi.yaml](openapi/openapi.yaml). FastAPI serves the generated contract at
@@ -73,7 +92,8 @@ uv run doceng-worker
 
 The local API is available at `http://127.0.0.1:8000`. API and worker processes
 share filesystem state. The worker finishes the current request on SIGINT/SIGTERM;
-after a crash, claimed queue manifests are recovered and reprocessed on startup.
+after a crash, stale claimed manifests are reconciled on startup using the
+configured threshold.
 
 ## API contract
 
@@ -104,8 +124,9 @@ Polling contracts:
 - `GET /v1/document-requests/{trace_id}/result`
 
 The result contract echoes the submitted envelope and adds `extracted_info` and
-document-level `errors` to every document, plus request-level `errors`. Extraction
-is intentionally not implemented, so `extracted_info` remains empty.
+document-level `errors` to every document, plus request-level `errors`. An intake
+result is staged and initially empty; the worker persists the final extraction,
+findings, and aggregate outcome before marking the ledger and queue terminal.
 
 Submissions are limited to 5 requests per 60 seconds per `requestor-id` by an
 in-memory sliding window. Responses include `RateLimit-Limit`,
@@ -128,6 +149,7 @@ local `.env` file:
 | `DOCENG_MAX_DOCUMENTS` | `100` | Maximum documents in one submission. |
 | `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum pending plus claimed requests in the filesystem queue. |
 | `DOCENG_MAX_PROCESSING_ATTEMPTS` | `3` | Maximum attempts before a technical failure is dead-lettered. |
+| `DOCENG_PROCESSING_STALE_THRESHOLD_SECONDS` | `300.0` | Age after which a processing manifest or orphaned incomplete ledger record can be reconciled on worker startup. |
 | `DOCENG_WORKER_POLL_INTERVAL_SECONDS` | `1.0` | Idle worker polling interval. |
 | `DOCENG_RATE_LIMIT_REQUESTS` | `5` | Submission requests allowed in the configured window. |
 | `DOCENG_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding-window duration. |
@@ -156,18 +178,27 @@ uv run lint-imports
 ```
 
 The tests cover API contract/duplicate/capacity behavior, PDF verification,
-deterministic classification, worker lifecycle, review findings, retries, claimed
-job recovery, graceful shutdown, and equality between the checked-in OpenAPI
-document and FastAPI's generated schema.
+deterministic classification and extraction routing, schema validation,
+multi-document aggregation, worker lifecycle, review findings, bounded retries,
+stale/orphan/final-result reconciliation, graceful shutdown, and equality between
+the checked-in OpenAPI document and FastAPI's generated schema.
 
 ## Recovery and limitations
 
-The worker is sequential and intended to run as one process. A restart moves
-claimed work back to the pending queue and resets non-terminal document states;
-bounded retries apply only to technical failures. Processing is at-least-once:
-a crash after result persistence can cause deterministic results and audit events
-to be written again. Filesystem writes are compensated during intake, but the
-filesystem does not provide a multi-file transaction. There is no OCR, extraction,
-S3/GCS access, authentication, tenant isolation, or multi-worker coordination.
+The worker is sequential and intended to run as one process. Recovery only
+reclaims processing manifests older than the configured stale threshold, settles
+terminal queue/ledger inconsistencies, requeues eligible orphaned ledger entries,
+and completes the ledger from a persisted final result. A fresh processing
+manifest is left alone. Retries are bounded by `DOCENG_MAX_PROCESSING_ATTEMPTS`
+and apply only to explicitly recoverable technical failures (`TimeoutError`,
+`RecoverableProcessingError`, or OS errors with transient `EAGAIN`, `EINTR`, or
+`ETIMEDOUT` codes); permission and unknown exceptions are terminal.
+
+Filesystem state is not transactional across queue, ledger, result, and audit
+files. Processing is at-least-once: a crash before final result persistence can
+repeat deterministic extraction, and audit history may contain duplicate
+execution events. The final result is protected from replacement and audit
+evidence is append-only, but neither is tamper-proof. There is no OCR, remote
+storage access, authentication, tenant isolation, or multi-worker coordination.
 The classifier uses simple deterministic text markers, not semantic document
 understanding.

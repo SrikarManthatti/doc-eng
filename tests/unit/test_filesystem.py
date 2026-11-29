@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -90,6 +91,7 @@ def test_ledger_and_result_round_trip_and_reject_duplicate_trace(tmp_path) -> No
         ),
         additional_info=record.request.additional_info,
         outcome_kind=ProcessingOutcomeKind.BUSINESS_VALIDATION_FAILURE,
+        is_final=True,
         errors=(
             BusinessValidationFailure(
                 code="missing_invoice_number",
@@ -101,6 +103,8 @@ def test_ledger_and_result_round_trip_and_reject_duplicate_trace(tmp_path) -> No
     store = FilesystemResultStore(tmp_path)
     store.save(result)
     assert FilesystemResultStore(tmp_path).get(record.trace_id) == result
+    with pytest.raises(FileExistsError):
+        store.save(replace(result, outcome_kind=ProcessingOutcomeKind.SUCCESS))
 
 
 def test_directory_queue_claim_is_single_and_moves_to_completed(tmp_path) -> None:

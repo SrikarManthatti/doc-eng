@@ -19,6 +19,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement mock extraction and filesystem reconciliation
+
+- **Ask:** Complete classification-dependent mock extraction, schema validation/result assembly, bounded retry, worker restart recovery, reconciliation, tests, and current documentation without external calls or infrastructure.
+- **Output:** Added versioned invoice/payslip schemas, deterministic synthetic extraction, schema-only validation, detailed per-document findings and request aggregation, append-only extraction/validation audit evidence, bounded explicitly recoverable retries, stale-processing reconciliation, orphan ledger/queue handling, and final-result recovery/protection.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without delegation. Read this workflow log first, then `docs/design.md`, README, domain models/states, ports, classifier, worker, filesystem queue/ledger/result/audit adapters, API contract, and existing tests. Used Pylance signature compatibility and diagnostics.
+- **Decomposition:** Implemented schemas/extractor/validator in the application layer; extended typed domain and persistence state; wired the worker; added bounded retry and stale startup recovery; covered unit/integration behavior; synchronized README, design, environment example, and this log.
+- **Representative steering:** User instruction (summarized): route only from verified context and classifier output; block after verification/classification failures; use synthetic mocks only; validate schemas without inventing undocumented business rules; distinguish review/business/technical outcomes; bound retries and reconcile local state; preserve single-consumer and at-least-once limitations; update README and this log.
+- **Interventions and decisions:** The design defines no concrete field sets or additional business rules, so the invoice/payslip schemas are documented synthetic demonstration schemas. Validation checks required fields, types and formats only. Declared/classified mismatch remains review-required but extraction uses the classifier category. Retries are limited to timeouts, `RecoverableProcessingError`, and transient OS error codes; other technical failures are terminal. Recovery uses queue-manifest modification time and the configured stale threshold; final results are immutable once persisted.
+- **Review and verification:** `uv run pytest -q` passed (52 tests); Ruff lint/format, strict mypy, import-linter (3 contracts), `uv lock --check`, `uv build`, and `git diff --check` passed. Pylance confirmed both `DocumentProcessingService` constructor call sites remain compatible and reported no errors; its workspace diagnostics retain two unrelated warnings in existing filesystem context-manager typing and worker signal-handler parameters.
+- **Changes:**
+  - `src/doceng/application/extraction_registry.py`, `mock_extractor.py`, `extraction_validation.py` — supported schemas, deterministic mock outputs, and schema validation.
+  - `src/doceng/application/ports.py`, `processing_service.py`, `src/doceng/domain/`, `src/doceng/config.py` — typed extraction, result assembly, explicit retry classification, and configurable stale recovery.
+  - `src/doceng/infrastructure/filesystem.py`, `src/doceng/worker/runner.py`, `.env.example` — result finality, queue/ledger/result reconciliation, and stale-threshold wiring.
+  - `tests/unit/`, `tests/integration/test_worker.py` — routing, validation, aggregation, retry exhaustion, and restart/reconciliation coverage.
+  - `README.md`, `docs/design.md`, `docs/agentic-workflow.md` — supported schemas, recovery semantics, limitations, and task provenance.
+
 ### 2026-11-29 — Implement local document resolver and verifier
 
 - **Ask:** Implement a local filesystem source and verification pipeline without remote providers, OCR, extraction, or external API calls.

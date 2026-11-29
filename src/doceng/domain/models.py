@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import UUID
@@ -127,16 +128,60 @@ class ClassificationOutcome:
 
 
 @dataclass(frozen=True)
+class ExtractionField:
+    name: str
+    value_type: str
+    required: bool = True
+    format: str | None = None
+
+
+@dataclass(frozen=True)
+class ExtractionSchema:
+    category: DocumentType
+    version: str
+    fields: tuple[ExtractionField, ...]
+
+    def __post_init__(self) -> None:
+        if not self.version.strip():
+            raise DomainValidationError("extraction schema version must not be empty")
+        field_names = [item.name for item in self.fields]
+        if len(field_names) != len(set(field_names)):
+            raise DomainValidationError("extraction schema field names must be unique")
+
+
+@dataclass(frozen=True)
 class ExtractionRequest:
     document_reference: DocumentReference
     classification: ClassificationOutcome
+    schema: ExtractionSchema
     selected_fields: tuple[str, ...]
-    verified_document: dict[str, Any] = field(default_factory=dict)
+    verified_document: VerifiedDocument
 
     def __post_init__(self) -> None:
+        if self.classification.status is not ClassificationStatus.CLASSIFIED:
+            raise DomainValidationError(
+                "extraction requires a successful classification"
+            )
+        if self.classification.category is None:
+            raise DomainValidationError(
+                "extraction requires a classified document category"
+            )
+        if self.classification.category is not self.schema.category:
+            raise DomainValidationError(
+                "extraction schema must match the classified document category"
+            )
+        if self.verified_document.reference != self.document_reference:
+            raise DomainValidationError(
+                "extraction requires the verified document for this reference"
+            )
         if not self.selected_fields:
             raise DomainValidationError(
                 "extraction requires at least one selected field"
+            )
+        schema_fields = {item.name for item in self.schema.fields}
+        if not set(self.selected_fields) <= schema_fields:
+            raise DomainValidationError(
+                "selected extraction fields must belong to the supplied schema"
             )
 
 
@@ -153,6 +198,7 @@ class DocumentProcessingRecord:
     status: DocumentStatus = DocumentStatus.PENDING
     classification: ClassificationOutcome | None = None
     extracted_info: dict[str, Any] = field(default_factory=dict)
+    validation_findings: tuple[ValidationIssue, ...] = ()
     outcome_kind: ProcessingOutcomeKind = ProcessingOutcomeKind.SUCCESS
     errors: tuple[DomainOutcome, ...] = ()
 
@@ -208,6 +254,21 @@ class ProcessingResult:
     additional_info: dict[str, Any]
     outcome_kind: ProcessingOutcomeKind
     errors: tuple[DomainOutcome, ...] = ()
+    is_final: bool = False
+
+
+class QueueEntryState(StrEnum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    DEAD_LETTER = "dead-letter"
+
+
+@dataclass(frozen=True)
+class QueueEntry:
+    trace_id: UUID
+    state: QueueEntryState
+    modified_at: datetime
 
 
 @dataclass(frozen=True)

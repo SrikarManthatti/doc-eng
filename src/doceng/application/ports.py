@@ -7,8 +7,10 @@ from doceng.domain.models import (
     DocumentReference,
     ExtractionRequest,
     ExtractionResult,
+    ExtractionSchema,
     ProcessingRecord,
     ProcessingResult,
+    QueueEntry,
     VerificationOutcome,
     VerifiedDocument,
 )
@@ -16,6 +18,8 @@ from doceng.domain.models import (
 
 class JobRepository(Protocol):
     def get(self, trace_id: UUID) -> ProcessingRecord | None: ...
+
+    def list_all(self) -> tuple[ProcessingRecord, ...]: ...
 
     def save(self, record: ProcessingRecord) -> None: ...
 
@@ -39,13 +43,15 @@ class JobQueue(Protocol):
 
     def retry(self, trace_id: UUID) -> None: ...
 
-    def recover_claimed(self) -> tuple[UUID, ...]: ...
+    def entries(self) -> tuple[QueueEntry, ...]: ...
 
 
 class ResultStore(Protocol):
     def get(self, trace_id: UUID) -> ProcessingResult | None: ...
 
     def save(self, result: ProcessingResult) -> None: ...
+
+    def list_all(self) -> tuple[ProcessingResult, ...]: ...
 
     def delete(self, trace_id: UUID) -> None: ...
 
@@ -89,6 +95,8 @@ class MockExtractor(Protocol):
 
 
 class DocumentTypeRegistry(Protocol):
+    def schema_for(self, document_type: object) -> ExtractionSchema | None: ...
+
     def selected_fields(
         self,
         document_type: object,
