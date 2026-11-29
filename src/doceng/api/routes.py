@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, status
 from doceng.api.dependencies import get_request_service
 from doceng.api.schemas import (
     AcceptedResponse,
+    ApiError,
     DocumentResult,
     DocumentStatusResponse,
     ErrorResponse,
@@ -13,12 +14,29 @@ from doceng.api.schemas import (
     RequestStatusResponse,
     SubmissionEnvelope,
 )
-from doceng.application.request_service import (
-    DocumentRequestService,
-    pending_document_statuses,
-)
+from doceng.application.request_service import DocumentRequestService
+from doceng.domain.errors import DomainOutcome
 
 router = APIRouter()
+
+
+def _api_error(error: DomainOutcome) -> ApiError:
+    kind = error.kind.value
+    category = (
+        "technical"
+        if kind == "technical_failure"
+        else "business_validation"
+        if kind == "business_validation_failure"
+        else "review"
+        if kind == "review_required"
+        else "failure"
+    )
+    return ApiError(
+        code=error.code,
+        category=category,
+        message=error.message,
+        retryable=error.retryable,
+    )
 
 
 @router.post(
@@ -27,7 +45,7 @@ router = APIRouter()
     response_model=AcceptedResponse,
     responses={
         status.HTTP_202_ACCEPTED: {
-            "description": "Accepted into the bounded in-process request queue."
+            "description": "Accepted into the bounded filesystem request queue."
         },
         status.HTTP_409_CONFLICT: {
             "model": ErrorResponse,
@@ -65,13 +83,13 @@ router = APIRouter()
         },
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "model": ErrorResponse,
-            "description": "The in-memory request queue is at capacity.",
+            "description": "The filesystem request queue is at capacity.",
         },
     },
     summary="Submit a document request",
     description=(
         "Requires trace-id and requestor-id headers. Accepted requests are queued "
-        "in process for later worker implementation."
+        "on the configured filesystem for worker processing."
     ),
 )
 async def submit_document_request(
@@ -136,9 +154,14 @@ async def get_request_status(
         trace_id=request.trace_id,
         status=request.status,
         documents=[
-            DocumentStatusResponse(document_id=document_id, status=document_status)
-            for document_id, document_status in pending_document_statuses(request)
+            DocumentStatusResponse(
+                document_id=document.document_id,
+                status=document.status,
+                errors=[_api_error(error) for error in document.errors],
+            )
+            for document in request.documents
         ],
+        errors=[_api_error(error) for error in request.errors],
     )
 
 
@@ -165,16 +188,36 @@ async def get_request_result(
     trace_id: UUID,
     service: Annotated[DocumentRequestService, Depends(get_request_service)],
 ) -> RequestResultResponse:
-    request = service.get_result(trace_id)
+    result = service.get_result(trace_id)
+    request = service.get_status(trace_id)
     submission: dict[str, Any] = request.submission
+    results_by_document = {
+        document.document_id: document for document in result.documents
+    }
     return RequestResultResponse(
         trace_id=request.trace_id,
         requestor_id=request.requestor_id,
         documents=[
             DocumentResult.model_validate(
-                {**document, "extracted_info": {}, "errors": []}
+                {
+                    **document,
+                    "extracted_info": (
+                        results_by_document[document["document_id"]].extracted_info
+                        if document["document_id"] in results_by_document
+                        else {}
+                    ),
+                    "errors": [
+                        _api_error(error)
+                        for error in (
+                            results_by_document[document["document_id"]].errors
+                            if document["document_id"] in results_by_document
+                            else ()
+                        )
+                    ],
+                }
             )
             for document in submission["documents"]
         ],
-        additional_info=submission["additional_info"],
+        additional_info=result.additional_info,
+        errors=[_api_error(error) for error in result.errors],
     )

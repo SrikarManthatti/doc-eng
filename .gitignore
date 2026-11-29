@@ -11,5 +11,7 @@ htmlcov/
 build/
 dist/
 var/
-docs/
 log/
+docs/architecture.md
+docs/operate.md
+docs/verify.md

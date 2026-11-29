@@ -19,6 +19,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement filesystem persistence adapters
+
+- **Ask:** Implement filesystem-backed ledger, queue, result, and audit adapters from the design, wire the application/API interfaces, preserve unique trace IDs and safe single-consumer claims, and update user-facing documentation.
+- **Output:** Added atomic JSON ledger/result persistence, a directory queue with atomic pending-to-processing claims and terminal directories, an append-only per-trace JSONL audit writer, persisted result retrieval, and filesystem-backed API composition. Audit events include request/response payloads, model provider/name/version/parameters, token information, and stage metadata.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read this workflow log first, then the design, OpenAPI contract, ports, domain/application/API code, configuration, tests, and current README.
+- **Decomposition:** Implemented adapters and persistence serialization; updated application ports and request/result handling; wired configured storage at bootstrap; added adapter round-trip, queue-claim, audit metadata, and API restart persistence tests; synchronized README and OpenAPI.
+- **Representative steering:** User instruction (summarized): implement only filesystem persistence with safe atomic writes and paths derived from identifiers/configuration; keep ledger, queue, result, and audit responsibilities separate; do not add databases, cloud/external providers, or unnecessary abstractions; ask about audit decisions. User follow-up requested model identity in audit records.
+- **Interventions and decisions:** Followed `docs/design.md`'s existing choice of append-only JSONL audit records. Added model provider, name, version, and parameters to audit events. The default API now uses filesystem adapters; request and result records are persisted before acceptance. Queue claims use atomic renames for the documented single-consumer architecture, not multi-worker coordination.
+- **Review and verification:** `uv run pytest` passed (21 tests); `uv run ruff check .` and `uv run ruff format --check .` passed; `uv run mypy` passed; `uv run lint-imports` passed (3 contracts); `git diff --check` passed. The checked-in OpenAPI contract is compared against FastAPI's generated schema by integration tests.
+- **Changes:**
+  - `src/doceng/infrastructure/filesystem.py` — filesystem ledger, queue, result, and audit adapters plus JSON serialization and atomic-write helpers.
+  - `src/doceng/application/ports.py`, `src/doceng/application/request_service.py`, `src/doceng/domain/models.py` — persistence operations, result retrieval, and validated audit-event data including model metadata.
+  - `src/doceng/bootstrap.py`, `src/doceng/api/routes.py`, `openapi/openapi.yaml` — filesystem composition, persisted results/status errors, and synchronized API description.
+  - `tests/unit/test_filesystem.py`, `tests/integration/test_api_contract.py` — adapter persistence and queue/audit behavior, restart persistence, and isolated filesystem state.
+  - `README.md`, `docs/agentic-workflow.md` — filesystem behavior and task provenance.
+
 ### 2026-11-29 — Implement domain models and application ports
 
 - **Ask:** Implement the DocEng domain layer and application-facing interfaces from `docs/design.md` and the OpenAPI contract without adding infrastructure adapters, API routes, worker orchestration, databases, or external providers.

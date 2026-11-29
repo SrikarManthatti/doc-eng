@@ -11,6 +11,11 @@ from doceng.config import Settings
 OPENAPI_PATH = Path(__file__).parents[2] / "openapi" / "openapi.yaml"
 
 
+@pytest.fixture(autouse=True)
+def isolate_filesystem_state(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("DOCENG_DATA_ROOT", str(tmp_path))
+
+
 def _submission_body() -> dict[str, object]:
     return {
         "documents": [
@@ -107,6 +112,40 @@ async def test_valid_submission_is_accepted_and_polling_uses_services() -> None:
     assert result_response.status_code == 200
     assert result_response.json()["documents"][0]["extracted_info"] == {}
     assert result_response.json()["errors"] == []
+
+
+@pytest.mark.anyio
+async def test_filesystem_state_survives_app_restart() -> None:
+    trace_id = uuid4()
+    headers = {"trace-id": str(trace_id), "requestor-id": "test-client"}
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://test",
+    ) as client:
+        accepted = await client.post(
+            "/v1/document-requests",
+            headers=headers,
+            json=_submission_body(),
+        )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://test",
+    ) as client:
+        status = await client.get(f"/v1/document-requests/{trace_id}/status")
+        result = await client.get(f"/v1/document-requests/{trace_id}/result")
+        duplicate = await client.post(
+            "/v1/document-requests",
+            headers=headers,
+            json=_submission_body(),
+        )
+
+    assert accepted.status_code == 202
+    assert status.status_code == 200
+    assert status.json()["status"] == "QUEUED"
+    assert result.status_code == 200
+    assert result.json()["documents"][0]["document_id"] == "invoice-1"
+    assert duplicate.status_code == 409
 
 
 @pytest.mark.anyio

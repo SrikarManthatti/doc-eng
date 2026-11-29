@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Any, Protocol
+from typing import Any
 from uuid import UUID
 
 from doceng.application.errors import (
@@ -9,6 +9,7 @@ from doceng.application.errors import (
     RequestNotFound,
     TraceIdAlreadyExists,
 )
+from doceng.application.ports import AuditWriter, JobQueue, JobRepository, ResultStore
 from doceng.domain.enums import (
     DocumentStatus,
     DocumentType,
@@ -17,10 +18,12 @@ from doceng.domain.enums import (
 )
 from doceng.domain.errors import DomainValidationError
 from doceng.domain.models import (
+    AuditEvent,
     DocumentProcessingRecord,
     DocumentReference,
     ProcessingRecord,
     ProcessingRequest,
+    ProcessingResult,
     StorageReference,
 )
 from doceng.domain.state_machine import transition_request
@@ -28,24 +31,18 @@ from doceng.domain.state_machine import transition_request
 RequestRecord = ProcessingRecord
 
 
-class RequestRepository(Protocol):
-    def get(self, trace_id: UUID) -> RequestRecord | None: ...
-
-    def save(self, request: RequestRecord) -> None: ...
-
-
-class RequestQueue(Protocol):
-    def try_enqueue(self, trace_id: UUID) -> bool: ...
-
-
 class DocumentRequestService:
     def __init__(
         self,
-        repository: RequestRepository,
-        queue: RequestQueue,
+        repository: JobRepository,
+        queue: JobQueue,
+        result_store: ResultStore,
+        audit_writer: AuditWriter,
     ) -> None:
         self._repository = repository
         self._queue = queue
+        self._result_store = result_store
+        self._audit_writer = audit_writer
         self._submission_lock = Lock()
 
     def submit(
@@ -77,8 +74,6 @@ class DocumentRequestService:
         with self._submission_lock:
             if self._repository.get(trace_id) is not None:
                 raise TraceIdAlreadyExists(trace_id)
-            if not self._queue.try_enqueue(trace_id):
-                raise QueueCapacityExceeded()
 
             record = ProcessingRecord(
                 trace_id=trace_id,
@@ -90,14 +85,55 @@ class DocumentRequestService:
                 created_at=now,
                 updated_at=now,
             )
-            self._repository.save(record)
+            try:
+                self._repository.save(record)
+            except FileExistsError as exc:
+                raise TraceIdAlreadyExists(trace_id) from exc
+
+            try:
+                self._result_store.save(
+                    ProcessingResult(
+                        trace_id=trace_id,
+                        requestor_id=requestor_id,
+                        documents=document_records,
+                        additional_info=processing_request.additional_info,
+                        outcome_kind=record.outcome_kind,
+                        errors=record.errors,
+                    )
+                )
+                if not self._queue.try_enqueue(trace_id):
+                    raise QueueCapacityExceeded()
+            except QueueCapacityExceeded:
+                self._result_store.delete(trace_id)
+                self._repository.delete(trace_id)
+                raise
+            except OSError:
+                self._queue.cancel(trace_id)
+                self._result_store.delete(trace_id)
+                self._repository.delete(trace_id)
+                raise
+
+            self._audit_writer.write(
+                AuditEvent(
+                    trace_id=trace_id,
+                    event_type="request_enqueued",
+                    timestamp=now,
+                    outcome="success",
+                    stage="intake",
+                    metadata={"document_count": len(document_records)},
+                )
+            )
             return record
 
     def get_status(self, trace_id: UUID) -> RequestRecord:
         return self._get_request(trace_id)
 
-    def get_result(self, trace_id: UUID) -> RequestRecord:
-        return self._get_request(trace_id)
+    def get_result(self, trace_id: UUID) -> ProcessingResult:
+        self._get_request(trace_id)
+        result = self._result_store.get(trace_id)
+        if result is None:
+            raise RequestNotFound(trace_id)
+        return result
 
     def _get_request(self, trace_id: UUID) -> RequestRecord:
         request = self._repository.get(trace_id)

@@ -3,9 +3,11 @@ from fastapi import FastAPI
 from doceng.api.main import create_app as create_api_app
 from doceng.application.request_service import DocumentRequestService
 from doceng.config import Settings
-from doceng.infrastructure.memory import (
-    InMemoryRequestQueue,
-    InMemoryRequestRepository,
+from doceng.infrastructure.filesystem import (
+    FilesystemAuditWriter,
+    FilesystemJobQueue,
+    FilesystemJobRepository,
+    FilesystemResultStore,
 )
 
 
@@ -17,8 +19,13 @@ def create_app(
     service = request_service
     if service is None:
         service = DocumentRequestService(
-            repository=InMemoryRequestRepository(),
-            queue=InMemoryRequestQueue(app_settings.max_queue_capacity),
+            repository=FilesystemJobRepository(app_settings.data_root),
+            queue=FilesystemJobQueue(
+                app_settings.data_root,
+                app_settings.max_queue_capacity,
+            ),
+            result_store=FilesystemResultStore(app_settings.data_root),
+            audit_writer=FilesystemAuditWriter(app_settings.data_root),
         )
     return create_api_app(app_settings, service)
 

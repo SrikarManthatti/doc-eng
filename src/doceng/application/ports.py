@@ -2,6 +2,7 @@ from typing import Protocol
 from uuid import UUID
 
 from doceng.domain.models import (
+    AuditEvent,
     ClassificationOutcome,
     DocumentReference,
     ExtractionRequest,
@@ -16,9 +17,21 @@ class JobRepository(Protocol):
 
     def save(self, record: ProcessingRecord) -> None: ...
 
+    def update(self, record: ProcessingRecord) -> None: ...
+
+    def delete(self, trace_id: UUID) -> None: ...
+
 
 class JobQueue(Protocol):
     def try_enqueue(self, trace_id: UUID) -> bool: ...
+
+    def claim_next(self) -> UUID | None: ...
+
+    def complete(self, trace_id: UUID) -> None: ...
+
+    def dead_letter(self, trace_id: UUID) -> None: ...
+
+    def cancel(self, trace_id: UUID) -> None: ...
 
 
 class ResultStore(Protocol):
@@ -26,9 +39,7 @@ class ResultStore(Protocol):
 
     def save(self, result: ProcessingResult) -> None: ...
 
-
-class AuditEvent(Protocol):
-    trace_id: UUID
+    def delete(self, trace_id: UUID) -> None: ...
 
 
 class AuditWriter(Protocol):
