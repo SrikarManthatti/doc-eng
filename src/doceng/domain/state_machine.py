@@ -5,7 +5,7 @@ REQUEST_TRANSITIONS: dict[RequestStatus, frozenset[RequestStatus]] = {
     RequestStatus.RECEIVED: frozenset({RequestStatus.QUEUED, RequestStatus.FAILED}),
     RequestStatus.QUEUED: frozenset({RequestStatus.PROCESSING, RequestStatus.FAILED}),
     RequestStatus.PROCESSING: frozenset(
-        {RequestStatus.COMPLETED, RequestStatus.FAILED}
+        {RequestStatus.QUEUED, RequestStatus.COMPLETED, RequestStatus.FAILED}
     ),
     RequestStatus.COMPLETED: frozenset(),
     RequestStatus.FAILED: frozenset(),
@@ -26,6 +26,7 @@ DOCUMENT_TRANSITIONS: dict[DocumentStatus, frozenset[DocumentStatus]] = {
     DocumentStatus.CLASSIFYING: frozenset(
         {
             DocumentStatus.EXTRACTING,
+            DocumentStatus.COMPLETED,
             DocumentStatus.FAILED,
             DocumentStatus.NEEDS_REVIEW,
         }

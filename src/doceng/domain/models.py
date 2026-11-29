@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from doceng.domain.enums import (
+    ClassificationStatus,
     DocumentStatus,
     DocumentType,
     ProcessingOutcomeKind,
@@ -14,6 +15,7 @@ from doceng.domain.enums import (
 from doceng.domain.errors import (
     DomainOutcome,
     DomainValidationError,
+    ValidationIssue,
 )
 
 
@@ -55,6 +57,14 @@ class DocumentReference:
 
 
 @dataclass(frozen=True)
+class VerifiedDocument:
+    reference: DocumentReference
+    content: bytes
+    media_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
 class ProcessingRequest:
     trace_id: UUID
     requestor_id: str
@@ -85,8 +95,10 @@ class ProcessingRequest:
 
 @dataclass(frozen=True)
 class ClassificationOutcome:
-    document_type_ai: DocumentType
+    document_type_ai: DocumentType | None
     confidence: float
+    status: ClassificationStatus = ClassificationStatus.CLASSIFIED
+    findings: tuple[ValidationIssue, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -94,6 +106,24 @@ class ClassificationOutcome:
             raise DomainValidationError(
                 "classification confidence must be between 0 and 1"
             )
+        if (
+            self.status is ClassificationStatus.CLASSIFIED
+            and self.document_type_ai is None
+        ):
+            raise DomainValidationError(
+                "classified outcomes must include a document category"
+            )
+        if (
+            self.status is ClassificationStatus.UNCLASSIFIED
+            and self.document_type_ai is not None
+        ):
+            raise DomainValidationError(
+                "unclassified outcomes must not include a document category"
+            )
+
+    @property
+    def category(self) -> DocumentType | None:
+        return self.document_type_ai
 
 
 @dataclass(frozen=True)

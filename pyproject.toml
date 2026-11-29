@@ -12,8 +12,12 @@ dependencies = [
     "fastapi>=0.115,<1",
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.7,<3",
+    "pypdf>=5,<7",
     "uvicorn>=0.34,<1",
 ]
+
+[project.scripts]
+doceng-worker = "doceng.worker.runner:main"
 
 [dependency-groups]
 dev = [
