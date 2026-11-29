@@ -15,6 +15,14 @@ The package is organized around the boundaries in [the design](docs/design.md):
 - `infrastructure` contains the in-memory request store and bounded queue adapters.
 - `worker` is reserved for the separate processing process.
 
+The domain layer defines typed processing requests and document references,
+classified and extracted outcomes, validation findings, review outcomes,
+technical failures, and processing records. Request and document state transitions
+are explicit and reject terminal or skipped-state transitions. Application ports
+define replaceable boundaries for ledger storage, queues, results, audit, document
+sources and verification, classification, and extraction; no infrastructure
+adapters implement these ports yet.
+
 The API validates requests, rejects duplicate trace IDs, applies per-requestor
 rate limits, and accepts requests with `202 Accepted` while queue capacity remains.
 Accepted requests stay in `QUEUED`/`PENDING`; results contain no extracted data.

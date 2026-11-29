@@ -19,6 +19,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement domain models and application ports
+
+- **Ask:** Implement the DocEng domain layer and application-facing interfaces from `docs/design.md` and the OpenAPI contract without adding infrastructure adapters, API routes, worker orchestration, databases, or external providers.
+- **Output:** Added validated domain models for processing requests and document references, processing and document records, classification with `document_type_ai`, extraction requests/results, processing results, validation issues, and distinct technical, business-validation, and review outcomes. Added request and per-document state-machine transition rules and protocol-based application ports.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read `docs/design.md`, the OpenAPI contract, project structure, existing API/application code, and prior workflow logs before editing. Used pytest, Ruff, mypy, import-linter, and Pylance fact-grounded coding guidance.
+- **Decomposition:** Replaced the dictionary-shaped application request record with domain-backed processing records, preserved the existing submit/status/result service behavior, added explicit ledger transitions and failure/outcome types, and added focused domain tests.
+- **Representative steering:** User instruction (summarized): implement validated models and state rules; distinguish technical failures from business validation failures and review-required outcomes; define swap-ready application interfaces; do not implement filesystem adapters, FastAPI routes, orchestration, databases, or external calls; update README and this workflow log.
+- **Interventions and decisions:** Kept storage kinds in the domain contract but did not implement source or storage behavior. Preserved `QUEUED` API behavior and existing in-memory adapters while making `ProcessingRecord` the typed domain record used by the application service. Kept classification, extraction, verification, audit, result, ledger, and queue behind protocols.
+- **Review and verification:** Added five focused domain tests. `uv run pytest` passed 17 tests; `uv run ruff check .` and `uv run ruff format --check .` passed; `uv run mypy` passed; `uv run lint-imports` kept all 3 contracts; `git diff --check` passed.
+- **Changes:**
+  - `src/doceng/domain/models.py`, `src/doceng/domain/errors.py`, `src/doceng/domain/state_machine.py`, `src/doceng/domain/enums.py` — domain types and lifecycle rules.
+  - `src/doceng/application/ports.py` — swap-ready application protocols.
+  - `src/doceng/application/request_service.py` — domain-backed request records and request admission.
+  - `tests/unit/test_domain.py` — focused model and state-machine validation tests.
+  - `README.md`, `docs/agentic-workflow.md` — architecture and task documentation.
+
 ### 2026-11-29 — Add structured request logging
 
 - **Ask:** Add configurable structured logging to the working API, ensuring log records carry `trace_id` and `requestor_id`; keep the change limited to logging and update this workflow log.

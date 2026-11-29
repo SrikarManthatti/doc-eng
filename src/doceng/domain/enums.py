@@ -28,3 +28,15 @@ class DocumentStatus(StrEnum):
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     NEEDS_REVIEW = "NEEDS_REVIEW"
+
+
+class ProcessingOutcomeKind(StrEnum):
+    SUCCESS = "success"
+    BUSINESS_VALIDATION_FAILURE = "business_validation_failure"
+    REVIEW_REQUIRED = "review_required"
+    TECHNICAL_FAILURE = "technical_failure"
+
+
+class ValidationSeverity(StrEnum):
+    ERROR = "error"
+    WARNING = "warning"

@@ -56,3 +56,14 @@ class RequestNotFound(ApplicationError):
             message=f"No document request exists for trace_id {trace_id}.",
             retryable=False,
         )
+
+
+class InvalidProcessingRequest(ApplicationError):
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            status_code=422,
+            code="REQUEST_VALIDATION_ERROR",
+            category="validation",
+            message=message,
+            retryable=False,
+        )
