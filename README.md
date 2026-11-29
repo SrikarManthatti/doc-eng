@@ -1,9 +1,9 @@
 # DocEng
 
 DocEng is a local-first, asynchronous document-processing project. The FastAPI
-intake API accepts requests into a bounded, in-memory queue and exposes status and
-result polling. Request state is process-local and is lost when the API restarts.
-There is no worker or document-processing pipeline yet.
+intake API persists request state, queue entries, initial results, and audit events
+under the configured data root and exposes status and result polling. There is no
+worker or document-processing pipeline yet.
 
 ## Architecture and scope
 
@@ -12,7 +12,9 @@ The package is organized around the boundaries in [the design](docs/design.md):
 - `domain` contains shared document and lifecycle types.
 - `api` contains the FastAPI application, request/response models, and HTTP contract.
 - `application` contains request intake, polling, queue-capacity, and rate-limit policies.
-- `infrastructure` contains the in-memory request store and bounded queue adapters.
+- `infrastructure` contains atomic filesystem ledger/result stores, a directory
+  queue, and an append-only JSONL audit writer. In-memory request adapters remain
+  available for isolated use.
 - `worker` is reserved for the separate processing process.
 
 The domain layer defines typed processing requests and document references,
@@ -24,12 +26,15 @@ sources and verification, classification, and extraction; no infrastructure
 adapters implement these ports yet.
 
 The API validates requests, rejects duplicate trace IDs, applies per-requestor
-rate limits, and accepts requests with `202 Accepted` while queue capacity remains.
-Accepted requests stay in `QUEUED`/`PENDING`; results contain no extracted data.
-The queue and request store are in-memory adapters for local API use and tests, not
-durable infrastructure. There is no database, broker, cloud client, real LLM
-integration, authentication, classification, extraction, or document-processing
-pipeline.
+rate limits, and accepts requests with `202 Accepted` after persistence succeeds.
+Accepted requests stay in `QUEUED`/`PENDING` until a worker is implemented.
+Results are immediately retrievable and are updated by the result-store port when
+processing is added. Queue claims move manifests atomically from `pending` to
+`processing`; this is intended for the designed single-consumer worker, not
+multi-worker coordination. Audit is append-only JSONL, with each event carrying
+trace, stage/outcome and optional model request/response, model identity, and token
+metadata. There is no database, broker, cloud client, real LLM integration,
+authentication, classification, extraction, or document-processing pipeline.
 
 The checked-in OpenAPI 3.1 contract is
 [openapi/openapi.yaml](openapi/openapi.yaml). FastAPI serves the generated contract at
@@ -52,9 +57,9 @@ Start the API:
 uv run uvicorn doceng.bootstrap:app --reload
 ```
 
-The local API is available at `http://127.0.0.1:8000`. Intake and polling work
-against process-local state; no worker consumes requests, and no document
-processing is performed.
+The local API is available at `http://127.0.0.1:8000`. Intake and polling use
+filesystem state shared through `DOCENG_DATA_ROOT`; no worker consumes requests,
+and no document processing is performed.
 
 ## API contract
 
@@ -104,11 +109,11 @@ local `.env` file:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DOCENG_DATA_ROOT` | `./var/doceng` | Future filesystem state root. |
+| `DOCENG_DATA_ROOT` | `./var/doceng` | Filesystem queue, ledger, result, audit, and temporary-write root. |
 | `DOCENG_INPUT_ROOT` | `./var/doceng/input` | Future allowed local input root. |
 | `DOCENG_MAX_DOCUMENT_SIZE_BYTES` | `1048576` | Per-document byte ceiling for the future verification component (1 MiB). |
 | `DOCENG_MAX_REQUEST_SIZE_BYTES` | `10485760` | Aggregate referenced-document byte ceiling for verification (10 MiB). |
-| `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum number of requests held in the in-memory queue. |
+| `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum number of requests held in the filesystem pending queue. |
 | `DOCENG_RATE_LIMIT_REQUESTS` | `5` | Submission requests allowed in the configured window. |
 | `DOCENG_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding-window duration. |
 | `DOCENG_LOG_LEVEL` | `INFO` | Minimum level for structured JSON application logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`). |

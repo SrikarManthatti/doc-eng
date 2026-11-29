@@ -8,7 +8,7 @@ paths:
     post:
       summary: Submit a document request
       description: Requires trace-id and requestor-id headers. Accepted requests are
-        queued in process for later worker implementation.
+        queued on the configured filesystem for worker processing.
       operationId: submit_document_request_v1_document_requests_post
       parameters:
       - name: trace-id
@@ -34,7 +34,7 @@ paths:
               $ref: '#/components/schemas/SubmissionEnvelope'
       responses:
         '202':
-          description: Accepted into the bounded in-process request queue.
+          description: Accepted into the bounded filesystem request queue.
           content:
             application/json:
               schema:
@@ -75,7 +75,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The in-memory request queue is at capacity.
+          description: The filesystem request queue is at capacity.
           content:
             application/json:
               schema:

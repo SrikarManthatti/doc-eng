@@ -174,3 +174,37 @@ class ProcessingResult:
     additional_info: dict[str, Any]
     outcome_kind: ProcessingOutcomeKind
     errors: tuple[DomainOutcome, ...] = ()
+
+
+@dataclass(frozen=True)
+class AuditEvent:
+    trace_id: UUID
+    event_type: str
+    timestamp: datetime
+    outcome: str
+    document_id: str | None = None
+    stage: str | None = None
+    attempt: int = 0
+    llm_request: dict[str, Any] | None = None
+    llm_response: dict[str, Any] | None = None
+    model_name: str | None = None
+    model_parameters: dict[str, Any] = field(default_factory=dict)
+    token_info: dict[str, int | bool] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.event_type.strip():
+            raise DomainValidationError("audit event_type must not be empty")
+        if not self.outcome.strip():
+            raise DomainValidationError("audit outcome must not be empty")
+        if self.attempt < 0:
+            raise DomainValidationError("audit attempt must not be negative")
+        if self.document_id is not None and not 1 <= len(self.document_id) <= 128:
+            raise DomainValidationError(
+                "audit document_id must contain between 1 and 128 characters"
+            )
+        if any(
+            isinstance(value, int) and not isinstance(value, bool) and value < 0
+            for value in self.token_info.values()
+        ):
+            raise DomainValidationError("audit token counts must not be negative")
