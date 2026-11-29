@@ -10,6 +10,7 @@ from doceng.domain.models import (
     ProcessingRecord,
     ProcessingResult,
     VerificationOutcome,
+    VerifiedDocument,
 )
 
 
@@ -24,6 +25,8 @@ class JobRepository(Protocol):
 
 
 class JobQueue(Protocol):
+    def contains(self, trace_id: UUID) -> bool: ...
+
     def try_enqueue(self, trace_id: UUID) -> bool: ...
 
     def claim_next(self) -> UUID | None: ...
@@ -33,6 +36,10 @@ class JobQueue(Protocol):
     def dead_letter(self, trace_id: UUID) -> None: ...
 
     def cancel(self, trace_id: UUID) -> None: ...
+
+    def retry(self, trace_id: UUID) -> None: ...
+
+    def recover_claimed(self) -> tuple[UUID, ...]: ...
 
 
 class ResultStore(Protocol):
@@ -62,11 +69,18 @@ class DocumentVerifier(Protocol):
     ) -> VerificationOutcome: ...
 
 
+class DocumentContentVerifier(Protocol):
+    def verify(
+        self,
+        reference: DocumentReference,
+    ) -> VerifiedDocument: ...
+
+
 class DocumentClassifier(Protocol):
     def classify(
         self,
         reference: DocumentReference,
-        verified_document: dict[str, object],
+        verified_document: VerifiedDocument,
     ) -> ClassificationOutcome: ...
 
 

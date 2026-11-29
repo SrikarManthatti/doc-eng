@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DocEng API
-  description: In-process intake API for asynchronous document processing.
+  description: Filesystem-backed intake API for asynchronous document processing.
   version: 0.1.0
 paths:
   /v1/document-requests:

@@ -6,7 +6,7 @@
 
 **Architecture:** Modular monolith with a FastAPI intake/status API, a separate worker, filesystem queue/ledger/results/audit, and explicit ports/adapters. No database, message broker, cloud storage integration, real LLM, external API or UI is required for the local exercise.
 
-**Current API boundary:** The API validates document references and accepts requests into a bounded in-memory queue. It exposes status and result polling but does not persist requests across restarts, resolve or inspect files, or run a worker. Actual document-size checks belong to the verification component.
+**Implemented boundary:** The API validates and verifies local PDF references, persists ledger/result/audit state and a bounded filesystem queue, then returns typed acceptance. A standalone single-consumer worker re-verifies and deterministically classifies documents. Extraction remains outside the implemented scope.
 
 ## 1. Executive recommendation
 
@@ -15,10 +15,10 @@ Implement a request lifecycle with the following steps:
 1. Client submits a UUID in the `trace-id` header, a `requestor-id` header, a `documents` array, and optional `additional_info`.
 2. Intake validates the OpenAPI/Pydantic contract, unique trace ID, document storage metadata, supported document types, and size policy.
 3. API resolves each source safely under the configured local input root, checks existence, regular-file status, extension, MIME/content consistency, file integrity/parseability, and per-file and aggregate size thresholds.
-4. API writes a ledger record, an audit event and a queue manifest atomically; returns `202 Accepted` only after durable local writes succeed.
-5. Worker claims the job, reads document contents, and classifies each document using the mock classification service. Classification output selects a document-specific extraction schema/field set.
-6. Mock extraction simulates an LLM invocation: it creates the prompt, selects deterministic mock output, records response and token estimates/invocation metadata in audit, but does not call a real LLM or send document contents to an external service.
-7. Extraction results are validated and business rules applied. Results are saved, ledger state updated, and audit events appended.
+4. API stages the initial ledger/result and audit event, then enqueues a manifest; it compensates persisted state if a later intake write fails and returns `202 Accepted` only after durable local writes succeed. The filesystem does not provide a multi-file transaction.
+5. Worker claims the job, reads verified document contents, and classifies each document using the deterministic mock classification service. Classification output is persisted for downstream routing.
+6. Classification audit records the selected mock prompt, simulated response, duration, and token estimates without invoking a real LLM or sending document contents externally.
+7. Unclassified or mismatched documents become `NEEDS_REVIEW`; technically successful processing is marked `COMPLETED`. Results are saved before terminal ledger and queue state.
 8. Client polls status and retrieves results by `trace_id`.
 
 This design is asynchronous, but not stateless. Filesystem state is shared by the API and worker and is deliberately the local persistence mechanism.
@@ -185,14 +185,14 @@ requestor-id: local-demo
 - `trace-id`: required UUID header, unique across accepted requests. Reusing a trace ID returns `409 TRACE_ID_ALREADY_EXISTS`; it does not overwrite or silently requeue a prior request. This provides request identity/duplicate protection, not exactly-once execution.
 - `requestor-id`: required header identifying the originator for rate limiting; it is not an authentication credential.
 - `documents`: one or more documents; each has a `document_id` unique within the request, `storage_info`, and a required `document_type` (`payslips` or `invoice`). Duplicate document IDs are rejected as request validation errors.
-- `storage_info.storage_type`: enum includes `local_filesystem`, `s3`, and `gcs`. Only local filesystem is intended for implementation. S3/GCS are contract values only and must return a clear unsupported-source validation error once intake is implemented.
+- `storage_info.storage_type`: enum includes `local_filesystem`, `s3`, and `gcs`. Only local filesystem is implemented; S3/GCS are contract values only and return a clear unsupported-source validation error.
 - `storage_info.path`: local path relative to the configured input root. Future storage kinds can use object key/URI formats without changing the envelope. `file_name` and `content_type` are optional metadata.
 - `additional_info`: optional JSON object for client/business context; avoid sensitive information unless needed.
-- File checks and size thresholds apply per document and across the request in the verification component. Intake rejects malformed references and unsupported storage types without resolving files.
+- File checks and size thresholds apply per document and across the request in the verification component. Intake verifies local PDF files before accepting them and rejects malformed references and unsupported storage types.
 - The default in-memory submission limit is five requests per 60 seconds per `requestor-id`; both values are configurable. The limiter is process-local and returns `429` with rate-limit headers and `Retry-After`.
 
 Response `202` includes `trace_id`, `status`, `status_url`, `result_url`. The client-supplied trace ID is the identifier throughout; do not generate a separate request UUID.
-The current API returns `202` after adding the request to its bounded in-memory queue. This is process-local and not durable; a restart loses queued requests. The configured queue capacity is checked through the application service.
+The API returns `202` only after verification and successful filesystem persistence. Duplicate trace IDs return `409`; capacity includes pending and processing manifests. The queue claim and recovery behavior target one worker; multi-worker exactly-once processing is not provided. The scoped implementation stops after deterministic classification and routing; extraction is not implemented.
 
 ### Status and result endpoints
 
@@ -307,7 +307,7 @@ uv sync --all-groups
 uv run uvicorn doceng.bootstrap:app --reload
 ```
 
-The OpenAPI contract and Swagger UI are available from FastAPI. Submission and polling operate against in-memory state; the worker and end-to-end processing workflow are not implemented.
+The OpenAPI contract and Swagger UI are available from FastAPI. Start `uv run doceng-worker` in a separate process using the same `DOCENG_DATA_ROOT` and `DOCENG_INPUT_ROOT`. The worker finishes an in-progress request on graceful shutdown and recovers claimed manifests on restart. Classification is implemented; extraction is intentionally not implemented.
 
 ## 12. Testing and verification
 

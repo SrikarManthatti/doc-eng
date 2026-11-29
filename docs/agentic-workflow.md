@@ -35,6 +35,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
   - `tests/unit/test_filesystem.py`, `tests/integration/test_api_contract.py` — resolver/verifier and valid fixture coverage.
   - `README.md`, `.env.example`, `docs/agentic-workflow.md` — configuration and implementation documentation.
 
+### 2026-11-29 — Implement intake, worker, and deterministic classification
+
+- **Ask:** Complete the filesystem-backed intake and single-consumer worker pipeline from `design.md`, add deterministic invoice/payslip classification prompts, cover recovery and shutdown with tests, and update user-facing documentation.
+- **Output:** Intake now verifies local PDFs and aggregate size before accepting, rejects duplicates, applies persisted queue capacity, and compensates staged ledger/result/audit writes on failure. A standalone worker claims and processes jobs sequentially, records verification/classification outcomes, persists results before terminal states, retries technical failures, and recovers claimed work. Classification is deterministic and stores mock prompt/response evidence, confidence, findings, duration, and estimated token counts.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without delegation. Read this workflow log first, then design, domain/API contracts, filesystem adapters, verification-related code, tests, and README.
+- **Decomposition:** Extended domain outcomes and application ports; added strict local PDF verification; implemented intake validation and compensation; added deterministic classifier and YAML prompt files; implemented worker lifecycle, retries, recovery, logging and signal shutdown; added focused integration/unit tests; updated docs and packaging.
+- **Representative steering:** User instruction (summarized): implement the three requested components end-to-end, keep application orchestration decoupled from FastAPI/adapters, use no external model/network calls or nondeterminism, preserve verification, avoid extraction and distributed infrastructure, and test duplicates, capacity, unclassified documents, crashes and graceful shutdown.
+- **Interventions and decisions:** Used `pypdf` strict parsing for actual PDF validation rather than signature-only checks. Queue capacity counts persisted pending and processing manifests. Intake uses staged writes and compensating cleanup; the filesystem does not offer a multi-file transaction. Extraction remains intentionally absent per the explicit constraint, so classification is the completed pipeline stage and `extracted_info` stays empty. Retries are bounded to technical failures; business verification failures and review findings are not retried.
+- **Review and verification:** `uv run pytest` passed (34 tests); `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run lint-imports`, `uv lock --check`, `uv build`, and `git diff --check` passed. A standalone `python -m doceng.worker` smoke test confirmed startup and clean SIGTERM shutdown with structured logs.
+- **Changes:**
+  - `src/doceng/application/`, `src/doceng/domain/`, `src/doceng/infrastructure/`, `src/doceng/worker/` — typed verification/classification outcomes, durable intake orchestration, deterministic classifier, PDF verifier, queue recovery/retry support, and standalone worker lifecycle.
+  - `prompts/classification/` — versioned YAML invoice and payslip prompt definitions.
+  - `tests/integration/`, `tests/unit/` — API verification/capacity/duplicate assertions, worker lifecycle/recovery/shutdown/retry coverage, classifier and PDF verification tests.
+  - `pyproject.toml`, `uv.lock`, `.env.example`, `openapi/openapi.yaml` — PDF parser dependency, worker entry point/configuration, and synchronized API description.
+  - `README.md`, `docs/design.md`, `docs/agentic-workflow.md` — current operation, scope, limitations, and this work record.
+
 ### 2026-11-29 — Simplify audit model identity fields
 
 - **Ask:** Update `AuditEvent` so model identity is represented by `model_name` only; remove the separate provider and version fields.

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Any
@@ -7,6 +8,7 @@ from doceng.application.errors import (
     InvalidProcessingRequest,
     QueueCapacityExceeded,
     RequestNotFound,
+    ServiceUnavailable,
     TraceIdAlreadyExists,
 )
 from doceng.application.ports import (
@@ -99,21 +101,24 @@ class DocumentRequestService:
                         first.message or "Document verification failed.",
                     )
 
-        now = datetime.now(UTC)
-        status = transition_request(RequestStatus.RECEIVED, RequestStatus.QUEUED)
-        document_records = tuple(
-            DocumentProcessingRecord(
-                document_id=document.document_id,
-                declared_type=document.declared_type,
-                status=DocumentStatus.PENDING,
-            )
-            for document in processing_request.documents
-        )
-
         with self._submission_lock:
-            if self._repository.get(trace_id) is not None:
+            if (
+                self._repository.get(trace_id) is not None
+                or self._result_store.get(trace_id) is not None
+                or self._queue.contains(trace_id)
+            ):
                 raise TraceIdAlreadyExists(trace_id)
 
+            now = datetime.now(UTC)
+            status = transition_request(RequestStatus.RECEIVED, RequestStatus.QUEUED)
+            document_records = tuple(
+                DocumentProcessingRecord(
+                    document_id=document.document_id,
+                    declared_type=document.declared_type,
+                    status=DocumentStatus.PENDING,
+                )
+                for document in processing_request.documents
+            )
             record = ProcessingRecord(
                 trace_id=trace_id,
                 requestor_id=requestor_id,
@@ -128,6 +133,8 @@ class DocumentRequestService:
                 self._repository.save(record)
             except FileExistsError as exc:
                 raise TraceIdAlreadyExists(trace_id) from exc
+            except OSError as exc:
+                raise ServiceUnavailable() from exc
 
             try:
                 self._result_store.save(
@@ -140,29 +147,49 @@ class DocumentRequestService:
                         errors=record.errors,
                     )
                 )
+                self._audit_writer.write(
+                    AuditEvent(
+                        trace_id=trace_id,
+                        event_type="request_prepared",
+                        timestamp=now,
+                        outcome="success",
+                        stage="intake",
+                        metadata={"document_count": len(document_records)},
+                    )
+                )
                 if not self._queue.try_enqueue(trace_id):
                     raise QueueCapacityExceeded()
             except QueueCapacityExceeded:
-                self._result_store.delete(trace_id)
-                self._repository.delete(trace_id)
+                try:
+                    self._rollback(trace_id)
+                except Exception as rollback_error:
+                    raise ServiceUnavailable() from rollback_error
                 raise
-            except OSError:
-                self._queue.cancel(trace_id)
-                self._result_store.delete(trace_id)
-                self._repository.delete(trace_id)
-                raise
+            except Exception as exc:
+                try:
+                    self._rollback(trace_id)
+                except Exception as rollback_error:
+                    raise ServiceUnavailable() from rollback_error
+                raise ServiceUnavailable() from exc
 
-            self._audit_writer.write(
-                AuditEvent(
-                    trace_id=trace_id,
-                    event_type="request_enqueued",
-                    timestamp=now,
-                    outcome="success",
-                    stage="intake",
-                    metadata={"document_count": len(document_records)},
-                )
-            )
             return record
+
+    def _rollback(self, trace_id: UUID) -> None:
+        failures: list[Exception] = []
+        cleanup_steps: tuple[Callable[[], None], ...] = (
+            lambda: self._queue.cancel(trace_id),
+            lambda: self._result_store.delete(trace_id),
+            lambda: self._repository.delete(trace_id),
+        )
+        for cleanup in cleanup_steps:
+            try:
+                cleanup()
+            except Exception as exc:
+                failures.append(exc)
+        if failures:
+            raise RuntimeError("Request rollback did not fully complete") from failures[
+                0
+            ]
 
     def get_status(self, trace_id: UUID) -> RequestRecord:
         return self._get_request(trace_id)

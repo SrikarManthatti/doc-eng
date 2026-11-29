@@ -67,3 +67,14 @@ class InvalidProcessingRequest(ApplicationError):
             message=message,
             retryable=False,
         )
+
+
+class ServiceUnavailable(ApplicationError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=503,
+            code="processing_service_unavailable",
+            category="technical",
+            message="The request could not be durably accepted.",
+            retryable=True,
+        )

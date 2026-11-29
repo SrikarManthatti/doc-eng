@@ -33,3 +33,7 @@ class InMemoryRequestQueue:
                 return False
             self._pending.append(trace_id)
             return True
+
+    def contains(self, trace_id: UUID) -> bool:
+        with self._lock:
+            return trace_id in self._pending

@@ -3,9 +3,11 @@ import logging
 import os
 import stat
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
-from fcntl import LOCK_EX, flock
+from fcntl import LOCK_EX, LOCK_UN, flock
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -13,6 +15,7 @@ from uuid import UUID
 
 from doceng.application.ports import AuditWriter
 from doceng.domain.enums import (
+    ClassificationStatus,
     DocumentStatus,
     DocumentType,
     ProcessingOutcomeKind,
@@ -196,8 +199,16 @@ def _document_to_dict(document: DocumentProcessingRecord) -> dict[str, Any]:
         "status": document.status.value,
         "classification": (
             {
-                "document_type_ai": document.classification.document_type_ai.value,
+                "document_type_ai": (
+                    document.classification.document_type_ai.value
+                    if document.classification.document_type_ai is not None
+                    else None
+                ),
                 "confidence": document.classification.confidence,
+                "status": document.classification.status.value,
+                "findings": [
+                    _json_value(item) for item in document.classification.findings
+                ],
                 "metadata": document.classification.metadata,
             }
             if document.classification is not None
@@ -217,8 +228,26 @@ def _document_from_dict(value: dict[str, Any]) -> DocumentProcessingRecord:
         status=DocumentStatus(value["status"]),
         classification=(
             ClassificationOutcome(
-                document_type_ai=DocumentType(classification["document_type_ai"]),
+                document_type_ai=(
+                    DocumentType(classification["document_type_ai"])
+                    if classification["document_type_ai"] is not None
+                    else None
+                ),
                 confidence=classification["confidence"],
+                status=ClassificationStatus(
+                    classification.get("status", ClassificationStatus.CLASSIFIED)
+                ),
+                findings=tuple(
+                    ValidationIssue(
+                        code=item["code"],
+                        message=item["message"],
+                        location=tuple(item.get("location", ())),
+                        severity=ValidationSeverity(
+                            item.get("severity", ValidationSeverity.WARNING)
+                        ),
+                    )
+                    for item in classification.get("findings", ())
+                ),
                 metadata=classification.get("metadata", {}),
             )
             if classification is not None
@@ -722,11 +751,28 @@ class FilesystemJobQueue:
         self._lock = Lock()
         for directory in ("pending", "processing", "completed", "dead-letter"):
             (self._root / directory).mkdir(parents=True, exist_ok=True)
+        self._lock_path = self._root / ".queue.lock"
+
+    @contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        with self._lock:
+            descriptor = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                flock(descriptor, LOCK_EX)
+                yield
+            finally:
+                flock(descriptor, LOCK_UN)
+                os.close(descriptor)
 
     def try_enqueue(self, trace_id: UUID) -> bool:
-        with self._lock:
+        with self._exclusive():
             pending = self._root / "pending"
-            if len(tuple(pending.glob("*.json"))) >= self._capacity:
+            processing = self._root / "processing"
+            if (
+                len(tuple(pending.glob("*.json")))
+                + len(tuple(processing.glob("*.json")))
+                >= self._capacity
+            ):
                 return False
             path = pending / f"{trace_id}.json"
             try:
@@ -740,19 +786,28 @@ class FilesystemJobQueue:
                 return False
             return True
 
+    def contains(self, trace_id: UUID) -> bool:
+        name = f"{trace_id}.json"
+        with self._exclusive():
+            return any(
+                (self._root / directory / name).exists()
+                for directory in ("pending", "processing", "completed", "dead-letter")
+            )
+
     def claim_next(self) -> UUID | None:
-        pending = self._root / "pending"
-        processing = self._root / "processing"
-        for source in sorted(pending.glob("*.json")):
-            destination = processing / source.name
-            try:
-                os.rename(source, destination)
-            except FileNotFoundError:
-                continue
-            _fsync_directory(pending)
-            _fsync_directory(processing)
-            return UUID(destination.stem)
-        return None
+        with self._exclusive():
+            pending = self._root / "pending"
+            processing = self._root / "processing"
+            for source in sorted(pending.glob("*.json")):
+                destination = processing / source.name
+                try:
+                    os.rename(source, destination)
+                except FileNotFoundError:
+                    continue
+                _fsync_directory(pending)
+                _fsync_directory(processing)
+                return UUID(destination.stem)
+            return None
 
     def complete(self, trace_id: UUID) -> None:
         self._move(trace_id, "processing", "completed")
@@ -761,15 +816,27 @@ class FilesystemJobQueue:
         self._move(trace_id, "processing", "dead-letter")
 
     def cancel(self, trace_id: UUID) -> None:
-        (self._root / "pending" / f"{trace_id}.json").unlink(missing_ok=True)
+        with self._exclusive():
+            (self._root / "pending" / f"{trace_id}.json").unlink(missing_ok=True)
+
+    def retry(self, trace_id: UUID) -> None:
+        self._move(trace_id, "processing", "pending")
+
+    def recover_claimed(self) -> tuple[UUID, ...]:
+        with self._exclusive():
+            return tuple(
+                UUID(path.stem)
+                for path in sorted((self._root / "processing").glob("*.json"))
+            )
 
     def _move(self, trace_id: UUID, source: str, destination: str) -> None:
-        os.replace(
-            self._root / source / f"{trace_id}.json",
-            self._root / destination / f"{trace_id}.json",
-        )
-        _fsync_directory(self._root / source)
-        _fsync_directory(self._root / destination)
+        with self._exclusive():
+            os.replace(
+                self._root / source / f"{trace_id}.json",
+                self._root / destination / f"{trace_id}.json",
+            )
+            _fsync_directory(self._root / source)
+            _fsync_directory(self._root / destination)
 
 
 class FilesystemResultStore:

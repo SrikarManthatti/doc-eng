@@ -1,0 +1,8 @@
+id: classify-invoice-v1
+version: "1"
+model_name: doceng-deterministic-mock-v1
+prompttext: "Classify the verified document as an invoice. Return only the invoice category."
+generation_config:
+  temperature: 0
+  max_output_tokens: 32
+  deterministic: true

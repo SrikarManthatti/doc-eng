@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 import yaml
 from httpx import ASGITransport, AsyncClient
+from pypdf import PdfWriter
 
 from doceng.bootstrap import create_app
 from doceng.config import Settings
@@ -15,11 +16,13 @@ OPENAPI_PATH = Path(__file__).parents[2] / "openapi" / "openapi.yaml"
 def isolate_filesystem_state(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("DOCENG_DATA_ROOT", str(tmp_path))
     input_root = tmp_path / "input"
-    invoice_root = input_root / "invoices"
-    invoice_root.mkdir(parents=True)
-    (invoice_root / "invoice-1.pdf").write_bytes(
-        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\n%%EOF\n"
-    )
+    invoice = input_root / "invoices" / "invoice-1.pdf"
+    invoice.parent.mkdir(parents=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.add_metadata({"/Title": "invoice"})
+    with invoice.open("wb") as output:
+        writer.write(output)
     monkeypatch.setenv("DOCENG_INPUT_ROOT", str(input_root))
 
 
@@ -159,6 +162,9 @@ async def test_filesystem_state_survives_app_restart() -> None:
 async def test_duplicate_trace_id_returns_structured_conflict() -> None:
     app = create_app()
     trace_id = uuid4()
+    original_body = _submission_body()
+    duplicate_body = _submission_body()
+    duplicate_body["additional_info"] = {"overwritten": True}
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
@@ -166,18 +172,20 @@ async def test_duplicate_trace_id_returns_structured_conflict() -> None:
         first = await client.post(
             "/v1/document-requests",
             headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
-            json=_submission_body(),
+            json=original_body,
         )
         duplicate = await client.post(
             "/v1/document-requests",
             headers={"trace-id": str(trace_id), "requestor-id": "test-client"},
-            json=_submission_body(),
+            json=duplicate_body,
         )
+        result = await client.get(f"/v1/document-requests/{trace_id}/result")
 
     assert first.status_code == 202
     assert duplicate.status_code == 409
     assert duplicate.json()["trace_id"] == str(trace_id)
     assert duplicate.json()["error"]["code"] == "trace_id_already_exists"
+    assert result.json()["additional_info"] == original_body["additional_info"]
 
 
 @pytest.mark.anyio
@@ -221,20 +229,30 @@ async def test_unimplemented_storage_type_returns_validation_error() -> None:
 
 
 @pytest.mark.anyio
-async def test_queue_capacity_rejection_is_structured_and_configurable() -> None:
+async def test_queue_capacity_rejection_is_structured_and_configurable(
+    tmp_path,
+) -> None:
     app = create_app(Settings(max_queue_capacity=1))
+    accepted_trace_id = uuid4()
+    rejected_trace_id = uuid4()
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         accepted = await client.post(
             "/v1/document-requests",
-            headers=_headers(),
+            headers={
+                "trace-id": str(accepted_trace_id),
+                "requestor-id": "test",
+            },
             json=_submission_body(),
         )
         rejected = await client.post(
             "/v1/document-requests",
-            headers=_headers(),
+            headers={
+                "trace-id": str(rejected_trace_id),
+                "requestor-id": "test",
+            },
             json=_submission_body(),
         )
 
@@ -242,6 +260,8 @@ async def test_queue_capacity_rejection_is_structured_and_configurable() -> None
     assert rejected.status_code == 503
     assert rejected.json()["error"]["code"] == "queue_capacity_exceeded"
     assert rejected.json()["error"]["retryable"] is True
+    assert not (tmp_path / "ledger" / f"{rejected_trace_id}.json").exists()
+    assert not (tmp_path / "results" / f"{rejected_trace_id}.json").exists()
 
 
 @pytest.mark.anyio

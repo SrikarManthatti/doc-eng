@@ -12,6 +12,11 @@ class DocumentType(StrEnum):
     INVOICE = "invoice"
 
 
+class ClassificationStatus(StrEnum):
+    CLASSIFIED = "classified"
+    UNCLASSIFIED = "unclassified"
+
+
 class RequestStatus(StrEnum):
     RECEIVED = "RECEIVED"
     QUEUED = "QUEUED"
