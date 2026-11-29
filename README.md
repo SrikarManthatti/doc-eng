@@ -103,11 +103,16 @@ local `.env` file:
 | `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum number of requests held in the in-memory queue. |
 | `DOCENG_RATE_LIMIT_REQUESTS` | `5` | Submission requests allowed in the configured window. |
 | `DOCENG_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding-window duration. |
+| `DOCENG_LOG_LEVEL` | `INFO` | Minimum level for structured JSON application logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`). |
 
 The API does not resolve or inspect document files. The configured byte ceilings
 are available to the future verification component, which must enforce actual file
 sizes. Intake validates relative local references and rejects traversal paths;
 S3/GCS values remain in the schema but are not supported.
+
+Application logs are written as JSON to stderr. Each request log includes the
+`trace_id` from the request header or polling URL, and `requestor_id` from its
+header; unavailable identities are emitted as `null`.
 
 ## Developer checks
 

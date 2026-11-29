@@ -19,6 +19,21 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Add structured request logging
+
+- **Ask:** Add configurable structured logging to the working API, ensuring log records carry `trace_id` and `requestor_id`; keep the change limited to logging and update this workflow log.
+- **Output:** Added JSON application logs to stderr, request context fields on every application log record, request lifecycle events, and configurable log levels with `INFO` as the default. Documented the setting and output format.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read this workflow log and prior task prompts before inspecting the current API and configuration.
+- **Decomposition:** Reused the existing HTTP middleware to establish per-request context; added a JSON formatter/configuration helper; exposed log level through settings and `.env.example`; documented and validated the change.
+- **Representative steering:** User instruction (summarized): implement structured logging only, include trace and requestor IDs on every log statement, use configurable `INFO` as the default, avoid unnecessary tests, and update the workflow log.
+- **Interventions and decisions:** Used standard-library logging and JSON to avoid adding dependencies. Emitted logs to stderr rather than creating repository-local log files, preserving compatibility with local and container execution. Missing identity values appear as `null`.
+- **Review and verification:** `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run lint-imports`, `uv run pytest` (12 passed), and `git diff --check` passed. A live `httpx` smoke check verified the `202` intake and status-polling responses plus JSON request logs containing the trace ID from the header or polling URL, and the requestor ID when supplied. No logging-specific test was added, per scope.
+- **Changes:**
+  - `src/doceng/api/logging.py`, `src/doceng/api/main.py` — JSON formatting, request context, and request lifecycle logs.
+  - `src/doceng/config.py`, `.env.example` — configurable `DOCENG_LOG_LEVEL`, defaulting to `INFO`.
+  - `README.md` — documented log configuration and output.
+  - `docs/agentic-workflow.md` — recorded this task.
+
 ### 2026-11-29 — Implement asynchronous FastAPI intake API
 
 - **Ask:** Implement the FastAPI intake, status, and result endpoints against the design and OpenAPI contract; add validation, duplicate detection, rate limiting, capacity rejection, tests, and current README/workflow documentation. Do not implement worker, classification, extraction, file inspection, or external infrastructure.

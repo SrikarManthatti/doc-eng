@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,3 +19,4 @@ class Settings(BaseSettings):
     max_queue_capacity: int = Field(default=100, gt=0)
     rate_limit_requests: int = Field(default=5, gt=0)
     rate_limit_window_seconds: int = Field(default=60, gt=0)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
