@@ -9,6 +9,7 @@ from doceng.domain.models import (
     ExtractionResult,
     ProcessingRecord,
     ProcessingResult,
+    VerificationOutcome,
 )
 
 
@@ -57,7 +58,8 @@ class DocumentVerifier(Protocol):
     def verify(
         self,
         reference: DocumentReference,
-    ) -> dict[str, object]: ...
+        trace_id: UUID | None = None,
+    ) -> VerificationOutcome: ...
 
 
 class DocumentClassifier(Protocol):

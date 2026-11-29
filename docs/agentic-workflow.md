@@ -19,6 +19,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement local document resolver and verifier
+
+- **Ask:** Implement a local filesystem source and verification pipeline without remote providers, OCR, extraction, or external API calls.
+- **Output:** Added strict input-root resolution, regular-file and symlink checks, per-document and aggregate size enforcement, supported-format signature/MIME/extension validation, basic PDF/image integrity checks, encrypted-PDF rejection, and verification audit/normal-log events. Rejected documents stop before ledger, queue, and result persistence.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without delegation. Read the workflow log, design, intent, OpenAPI, configuration, ports, request service, bootstrap, and existing filesystem tests.
+- **Decomposition:** Added typed verification outcomes, local source/verifier adapters, request and submission document limits, API verification wiring, focused unit/integration tests, and synchronized README/OpenAPI/configuration.
+- **Representative steering:** User instruction (summarized): keep raw filesystem paths behind the storage abstraction, verify strictly inside `DOCENG_INPUT_ROOT`, enforce configured limits, cross-check extension/MIME/signatures, reject mismatches/corruption/encrypted files, audit and log verification, and never modify inputs.
+- **Interventions and decisions:** Unsupported, mismatched, corrupt, encrypted, traversal, symlink, and oversize outcomes are structured as verification failures. Supported verification formats are PDF, JPEG, PNG, and TIFF. The default submission document limit is 100. Audit and operational logs receive one verification event per document.
+- **Review and verification:** Focused verifier/API tests passed (23 tests). The full suite passed (26 tests); Ruff lint and format checks passed; strict mypy passed; import-linter kept all 3 contracts; and `git diff --check` passed.
+- **Changes:**
+  - `src/doceng/infrastructure/filesystem.py` — local source and verifier implementations.
+  - `src/doceng/domain/models.py`, `src/doceng/domain/errors.py`, `src/doceng/application/ports.py`, `src/doceng/application/request_service.py`, `src/doceng/config.py`, `src/doceng/bootstrap.py` — typed verification, aggregation, and API wiring.
+  - `src/doceng/api/schemas.py`, `openapi/openapi.yaml` — 100-document submission limit.
+  - `tests/unit/test_filesystem.py`, `tests/integration/test_api_contract.py` — resolver/verifier and valid fixture coverage.
+  - `README.md`, `.env.example`, `docs/agentic-workflow.md` — configuration and implementation documentation.
+
 ### 2026-11-29 — Simplify audit model identity fields
 
 - **Ask:** Update `AuditEvent` so model identity is represented by `model_name` only; remove the separate provider and version fields.

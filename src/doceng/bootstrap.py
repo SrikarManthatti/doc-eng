@@ -8,6 +8,7 @@ from doceng.infrastructure.filesystem import (
     FilesystemJobQueue,
     FilesystemJobRepository,
     FilesystemResultStore,
+    LocalFilesystemDocumentVerifier,
 )
 
 
@@ -18,6 +19,7 @@ def create_app(
     app_settings = settings or Settings()
     service = request_service
     if service is None:
+        audit_writer = FilesystemAuditWriter(app_settings.data_root)
         service = DocumentRequestService(
             repository=FilesystemJobRepository(app_settings.data_root),
             queue=FilesystemJobQueue(
@@ -25,7 +27,13 @@ def create_app(
                 app_settings.max_queue_capacity,
             ),
             result_store=FilesystemResultStore(app_settings.data_root),
-            audit_writer=FilesystemAuditWriter(app_settings.data_root),
+            audit_writer=audit_writer,
+            document_verifier=LocalFilesystemDocumentVerifier(
+                app_settings.input_root,
+                app_settings.max_document_size_bytes,
+                app_settings.max_request_size_bytes,
+                audit_writer,
+            ),
         )
     return create_api_app(app_settings, service)
 

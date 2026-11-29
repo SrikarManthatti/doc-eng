@@ -14,6 +14,13 @@ OPENAPI_PATH = Path(__file__).parents[2] / "openapi" / "openapi.yaml"
 @pytest.fixture(autouse=True)
 def isolate_filesystem_state(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("DOCENG_DATA_ROOT", str(tmp_path))
+    input_root = tmp_path / "input"
+    invoice_root = input_root / "invoices"
+    invoice_root.mkdir(parents=True)
+    (invoice_root / "invoice-1.pdf").write_bytes(
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\n%%EOF\n"
+    )
+    monkeypatch.setenv("DOCENG_INPUT_ROOT", str(input_root))
 
 
 def _submission_body() -> dict[str, object]:

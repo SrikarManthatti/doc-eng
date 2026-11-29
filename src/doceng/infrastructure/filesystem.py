@@ -1,14 +1,17 @@
 import json
+import logging
 import os
+import stat
 import tempfile
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from fcntl import LOCK_EX, flock
 from pathlib import Path
 from threading import Lock
 from typing import Any
 from uuid import UUID
 
+from doceng.application.ports import AuditWriter
 from doceng.domain.enums import (
     DocumentStatus,
     DocumentType,
@@ -19,6 +22,7 @@ from doceng.domain.enums import (
 )
 from doceng.domain.errors import (
     BusinessValidationFailure,
+    DocumentResolutionError,
     DomainFailure,
     DomainOutcome,
     ReviewRequiredOutcome,
@@ -34,7 +38,10 @@ from doceng.domain.models import (
     ProcessingRequest,
     ProcessingResult,
     StorageReference,
+    VerificationOutcome,
 )
+
+logger = logging.getLogger("doceng")
 
 
 def _json_value(value: Any) -> Any:
@@ -317,6 +324,361 @@ def _result_from_dict(value: dict[str, Any]) -> ProcessingResult:
         outcome_kind=ProcessingOutcomeKind(value["outcome_kind"]),
         errors=tuple(_outcome_from_dict(error) for error in value.get("errors", ())),
     )
+
+
+class LocalFilesystemDocumentSource:
+    def __init__(self, input_root: Path) -> None:
+        self._root = input_root.resolve(strict=False)
+
+    def resolve(self, reference: DocumentReference) -> dict[str, object]:
+        if reference.storage.storage_type is not StorageType.LOCAL_FILESYSTEM:
+            raise DocumentResolutionError(
+                "only local_filesystem document sources are supported"
+            )
+
+        relative = Path(reference.storage.path)
+        if (
+            relative.is_absolute()
+            or "\\" in reference.storage.path
+            or ".." in relative.parts
+            or "\0" in reference.storage.path
+        ):
+            raise DocumentResolutionError(
+                "document path must be relative and contain no traversal"
+            )
+
+        candidate = self._root / relative
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (FileNotFoundError, RuntimeError):
+            raise DocumentResolutionError("document file does not exist") from None
+
+        if not resolved.is_relative_to(self._root):
+            raise DocumentResolutionError(
+                "document path escapes the configured input root"
+            )
+
+        current = self._root
+        for part in relative.parts:
+            current = current / part
+            try:
+                os.lstat(current)
+            except FileNotFoundError:
+                raise DocumentResolutionError("document file does not exist") from None
+            if os.path.islink(current):
+                raise DocumentResolutionError("document path contains a symbolic link")
+            if os.path.basename(current) != part:
+                raise DocumentResolutionError("invalid document path")
+            if part != relative.parts[-1] and not os.path.isdir(current):
+                raise DocumentResolutionError("document path is not a directory")
+
+        try:
+            file_stat = os.stat(resolved, follow_symlinks=False)
+        except FileNotFoundError:
+            raise DocumentResolutionError("document file does not exist") from None
+        if not os.path.isfile(resolved) or not stat.S_ISREG(file_stat.st_mode):
+            raise DocumentResolutionError("document source is not a regular file")
+
+        return {
+            "document_id": reference.document_id,
+            "resolved": True,
+            "path": str(resolved),
+        }
+
+
+class LocalFilesystemDocumentVerifier:
+    _MIME_BY_EXTENSION = {
+        ".pdf": "application/pdf",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".tif": "image/tiff",
+        ".tiff": "image/tiff",
+    }
+
+    def __init__(
+        self,
+        input_root: Path,
+        max_document_size_bytes: int,
+        max_request_size_bytes: int,
+        audit_writer: AuditWriter | None = None,
+    ) -> None:
+        if max_document_size_bytes < 1 or max_request_size_bytes < 1:
+            raise ValueError("document size limits must be positive")
+        self._source = LocalFilesystemDocumentSource(input_root)
+        self._max_document_size_bytes = max_document_size_bytes
+        self._max_request_size_bytes = max_request_size_bytes
+        self._audit_writer = audit_writer
+
+    def verify(
+        self,
+        reference: DocumentReference,
+        trace_id: UUID | None = None,
+    ) -> VerificationOutcome:
+        try:
+            resolved = self._source.resolve(reference)
+        except DocumentResolutionError as exc:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                error_code="document_resolution_failed",
+                message=str(exc),
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+
+        path = Path(str(resolved["path"]))
+        extension = path.suffix.lower()
+        size = path.stat(follow_symlinks=False).st_size
+        mime_type = self._MIME_BY_EXTENSION.get(extension)
+        if mime_type is None:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                size_bytes=size,
+                extension=extension or None,
+                error_code="unsupported_type",
+                message="The document extension or type is unsupported.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+        if size > self._max_document_size_bytes:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=mime_type,
+                size_bytes=size,
+                extension=extension,
+                error_code="document_size_exceeded",
+                message=(
+                    f"Document exceeds the {self._max_document_size_bytes}-byte "
+                    "per-document limit."
+                ),
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+
+        supplied_mime = reference.storage.content_type
+        supplied_name = reference.storage.file_name
+        declared_mime = (
+            supplied_mime.lower().split(";", 1)[0].strip() if supplied_mime else None
+        )
+        if declared_mime is not None and declared_mime != mime_type:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=mime_type,
+                size_bytes=size,
+                extension=extension,
+                error_code="extension_content_mismatch",
+                message="The declared MIME type does not match the file extension.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+        if supplied_name:
+            supplied_extension = Path(supplied_name).suffix.lower()
+            if supplied_extension not in self._MIME_BY_EXTENSION or (
+                self._MIME_BY_EXTENSION[supplied_extension] != mime_type
+            ):
+                outcome = VerificationOutcome(
+                    document_id=reference.document_id,
+                    valid=False,
+                    mime_type=mime_type,
+                    size_bytes=size,
+                    extension=extension,
+                    error_code="extension_content_mismatch",
+                    message="The declared file name does not match the file content.",
+                )
+                self._record_event(reference, trace_id, outcome)
+                return outcome
+
+        try:
+            with path.open("rb") as document:
+                header = document.read(16)
+                document.seek(max(0, size - 1024))
+                tail = document.read()
+        except OSError:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=mime_type,
+                size_bytes=size,
+                extension=extension,
+                error_code="unreadable_file",
+                message="The document could not be read.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+
+        actual_mime = self._detect_mime(header)
+        if actual_mime != mime_type:
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=actual_mime,
+                size_bytes=size,
+                extension=extension,
+                error_code="extension_content_mismatch",
+                message="The file signature does not match the document extension.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+        if not self._valid_structure(mime_type, header, tail):
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=mime_type,
+                size_bytes=size,
+                extension=extension,
+                error_code="corrupt_document",
+                message="The document failed basic integrity checks.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+        if mime_type == "application/pdf" and self._pdf_is_encrypted(header, tail):
+            outcome = VerificationOutcome(
+                document_id=reference.document_id,
+                valid=False,
+                mime_type=mime_type,
+                size_bytes=size,
+                extension=extension,
+                error_code="encrypted_document",
+                message="Encrypted or password-protected PDF documents are rejected.",
+            )
+            self._record_event(reference, trace_id, outcome)
+            return outcome
+
+        outcome = VerificationOutcome(
+            document_id=reference.document_id,
+            valid=True,
+            mime_type=mime_type,
+            size_bytes=size,
+            extension=extension,
+            metadata={"read_only": True},
+        )
+        self._record_event(reference, trace_id, outcome)
+        return outcome
+
+    def verify_many(
+        self,
+        references: tuple[DocumentReference, ...] | list[DocumentReference],
+        trace_id: UUID | None = None,
+    ) -> tuple[VerificationOutcome, ...]:
+        if len(references) > 100:
+            return tuple(
+                VerificationOutcome(
+                    document_id=reference.document_id,
+                    valid=False,
+                    error_code="document_list_limit_exceeded",
+                    message="The request exceeds the 100-document list limit.",
+                )
+                for reference in references
+            )
+
+        outcomes = tuple(self.verify(reference, trace_id) for reference in references)
+        valid_sizes = tuple(outcome.size_bytes for outcome in outcomes if outcome.valid)
+        if sum(valid_sizes) > self._max_request_size_bytes:
+            rejected = tuple(
+                VerificationOutcome(
+                    document_id=outcome.document_id,
+                    valid=False,
+                    mime_type=outcome.mime_type,
+                    size_bytes=outcome.size_bytes,
+                    extension=outcome.extension,
+                    error_code="request_size_exceeded",
+                    message=(
+                        f"The request exceeds the "
+                        f"{self._max_request_size_bytes}-byte aggregate limit."
+                    ),
+                )
+                for outcome in outcomes
+            )
+            for reference, outcome in zip(references, rejected, strict=True):
+                self._record_event(reference, trace_id, outcome)
+            return rejected
+        return outcomes
+
+    @staticmethod
+    def _detect_mime(header: bytes) -> str | None:
+        if header.startswith(b"%PDF-"):
+            return "application/pdf"
+        if header.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if header.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if header.startswith((b"II*\x00", b"MM\x00*")):
+            return "image/tiff"
+        return None
+
+    @staticmethod
+    def _valid_structure(mime_type: str, header: bytes, tail: bytes) -> bool:
+        if mime_type == "application/pdf":
+            return header.startswith(b"%PDF-") and b"%%EOF" in tail
+        if mime_type == "image/jpeg":
+            return header.startswith(b"\xff\xd8\xff") and tail.rstrip().endswith(
+                b"\xff\xd9"
+            )
+        if mime_type == "image/png":
+            return (
+                header.startswith(b"\x89PNG\r\n\x1a\n")
+                and b"IHDR" in header + tail
+                and b"IEND" in tail
+            )
+        if mime_type == "image/tiff":
+            return header.startswith((b"II*\x00", b"MM\x00*"))
+        return False
+
+    @staticmethod
+    def _pdf_is_encrypted(header: bytes, tail: bytes) -> bool:
+        return b"/Encrypt" in header + tail
+
+    def _record_event(
+        self,
+        reference: DocumentReference,
+        trace_id: UUID | None,
+        outcome: VerificationOutcome,
+    ) -> None:
+        if trace_id is not None and self._audit_writer is not None:
+            self._audit_writer.write(
+                AuditEvent(
+                    trace_id=trace_id,
+                    event_type="document_verified",
+                    timestamp=datetime.now(UTC),
+                    outcome="success" if outcome.valid else "rejected",
+                    document_id=reference.document_id,
+                    stage="verification",
+                    metadata={
+                        "mime_type": outcome.mime_type,
+                        "extension": outcome.extension,
+                        "size_bytes": outcome.size_bytes,
+                        "error_code": outcome.error_code,
+                    },
+                )
+            )
+        if outcome.valid:
+            logger.info(
+                "Document verification passed",
+                extra={
+                    "event": "document_verification",
+                    "trace_id": str(trace_id) if trace_id else None,
+                    "document_id": reference.document_id,
+                },
+            )
+        else:
+            logger.warning(
+                "Document verification rejected",
+                extra={
+                    "event": "document_verification",
+                    "trace_id": str(trace_id) if trace_id else None,
+                    "document_id": reference.document_id,
+                    "error_code": outcome.error_code,
+                },
+            )
+
+
+LocalFilesystemVerifier = LocalFilesystemDocumentVerifier
+FilesystemDocumentVerifier = LocalFilesystemDocumentVerifier
+FilesystemDocumentSource = LocalFilesystemDocumentSource
 
 
 class FilesystemJobRepository:
