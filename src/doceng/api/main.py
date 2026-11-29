@@ -7,9 +7,11 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
-from doceng.api.routes import ApiException, router
+from doceng.api.routes import router
 from doceng.api.schemas import ApiError, ErrorResponse, ValidationIssue
+from doceng.application.errors import ApplicationError
 from doceng.application.rate_limiter import SlidingWindowRateLimiter
+from doceng.application.request_service import DocumentRequestService
 from doceng.config import Settings
 
 
@@ -74,13 +76,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return response
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    app_settings = settings or Settings()
+def create_app(
+    app_settings: Settings,
+    request_service: DocumentRequestService,
+) -> FastAPI:
     app = FastAPI(
         title="DocEng API",
         version="0.1.0",
-        description="Contract scaffold for asynchronous document processing.",
+        description="In-process intake API for asynchronous document processing.",
     )
+    app.state.document_request_service = request_service
     app.include_router(router)
     app.add_middleware(
         RateLimitMiddleware,
@@ -90,10 +95,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ),
     )
 
-    @app.exception_handler(ApiException)
+    @app.exception_handler(ApplicationError)
     async def handle_api_exception(
         request: Request,
-        exc: ApiException,
+        exc: ApplicationError,
     ) -> JSONResponse:
         response = ErrorResponse(
             trace_id=_trace_id_from_request(request),
@@ -137,6 +142,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     return app
-
-
-app = create_app()

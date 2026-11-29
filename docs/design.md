@@ -6,7 +6,7 @@
 
 **Architecture:** Modular monolith with a FastAPI intake/status API, a separate worker, filesystem queue/ledger/results/audit, and explicit ports/adapters. No database, message broker, cloud storage integration, real LLM, external API or UI is required for the local exercise.
 
-**Scaffold boundary:** The initial scaffold defines the API contract and configuration only. It does not persist or process requests; valid API operations return a structured `501` until the corresponding workflow is implemented.
+**Current API boundary:** The API validates document references and accepts requests into a bounded in-memory queue. It exposes status and result polling but does not persist requests across restarts, resolve or inspect files, or run a worker. Actual document-size checks belong to the verification component.
 
 ## 1. Executive recommendation
 
@@ -52,7 +52,7 @@ API and worker run as separate processes and share the configured data root. Use
 1. **Resolve source:** use a storage adapter selected by `storage_info.storage_type`; local filesystem is planned for implementation.
 2. **Identify content:** derive actual MIME/content and extension; do not trust caller-supplied metadata alone. Validate extension/MIME agreement and file signature where applicable.
 3. **Verify document:** ensure the file exists, is readable, is a regular file, is not path traversal or symlink escape, and can be parsed/opened by the relevant verifier. Reject unsupported, corrupt or encrypted documents according to policy.
-4. **Size controls:** enforce both maximum size per document and maximum aggregate request size before queueing. Configure thresholds; example defaults are 10 MiB per document and 25 MiB total, adjustable in configuration. Reject the whole request on intake validation failure.
+4. **Size controls:** the verification component enforces configured limits of 1 MiB per document and 10 MiB total before processing. The API does not inspect files or infer actual file sizes from references.
 5. **Classify:** mock classifier returns a normalized document category and confidence/metadata. Classification is distinct from caller-provided `document_type`; caller type is a hint/declared type and may be checked against classification. A mismatch is a finding or failure according to configurable policy. For the demo, classification is deterministic.
 6. **Choose extraction fields:** use a registry mapping classified type to schema and required/optional field set.
 7. **Mock extraction:** deterministic local response generation based on synthetic fixture/content rules; no network call. The audit record represents the hypothetical LLM invocation.
@@ -148,7 +148,7 @@ Keep scope proportional; not every suggested file needs a class. Runtime data is
 
 ## 4. API contract (OpenAPI)
 
-The authoritative contract is `docs/openapi.yaml`. FastAPI should expose the same contract through generated Swagger UI and OpenAPI endpoints; keep the checked-in contract synchronized with implementation.
+The authoritative contract is `openapi/openapi.yaml`. FastAPI should expose the same contract through generated Swagger UI and OpenAPI endpoints; keep the checked-in contract synchronized with implementation.
 
 ### Submit request
 
@@ -188,15 +188,16 @@ requestor-id: local-demo
 - `storage_info.storage_type`: enum includes `local_filesystem`, `s3`, and `gcs`. Only local filesystem is intended for implementation. S3/GCS are contract values only and must return a clear unsupported-source validation error once intake is implemented.
 - `storage_info.path`: local path relative to the configured input root. Future storage kinds can use object key/URI formats without changing the envelope. `file_name` and `content_type` are optional metadata.
 - `additional_info`: optional JSON object for client/business context; avoid sensitive information unless needed.
-- File checks and size thresholds apply per document and across the request. Intake failures reject the request synchronously and are not queued.
+- File checks and size thresholds apply per document and across the request in the verification component. Intake rejects malformed references and unsupported storage types without resolving files.
 - The default in-memory submission limit is five requests per 60 seconds per `requestor-id`; both values are configurable. The limiter is process-local and returns `429` with rate-limit headers and `Retry-After`.
 
 Response `202` includes `trace_id`, `status`, `status_url`, `result_url`. The client-supplied trace ID is the identifier throughout; do not generate a separate request UUID.
-The initial scaffold does not return `202`: it returns structured `501 WORKFLOW_NOT_IMPLEMENTED` until durable intake is available.
+The current API returns `202` after adding the request to its bounded in-memory queue. This is process-local and not durable; a restart loses queued requests. The configured queue capacity is checked through the application service.
 
 ### Status and result endpoints
 
 - `GET /v1/document-requests/{trace_id}/status`
+- `GET /v1/document-requests/{trace_id}` (status alias)
 - `GET /v1/document-requests/{trace_id}/result`
 
 Status represents request-level state and per-document state. Result echoes the request envelope, with `extracted_info` and document-level `errors` added to each document, plus request-level `errors`. Result aggregates each document's classification, extraction, validation findings and outcomes. Status/result responses must not expose local absolute paths.
@@ -303,10 +304,10 @@ Prerequisites: Python 3.11+, `uv`, no Docker or cloud credentials.
 
 ```bash
 uv sync --all-groups
-uv run uvicorn doceng.api.main:app --reload
+uv run uvicorn doceng.bootstrap:app --reload
 ```
 
-The OpenAPI contract and Swagger UI are available from FastAPI. Submission and polling currently return `501`; the worker and end-to-end processing workflow are not part of the initial scaffold.
+The OpenAPI contract and Swagger UI are available from FastAPI. Submission and polling operate against in-memory state; the worker and end-to-end processing workflow are not implemented.
 
 ## 12. Testing and verification
 

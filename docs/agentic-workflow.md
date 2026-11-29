@@ -19,6 +19,23 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement asynchronous FastAPI intake API
+
+- **Ask:** Implement the FastAPI intake, status, and result endpoints against the design and OpenAPI contract; add validation, duplicate detection, rate limiting, capacity rejection, tests, and current README/workflow documentation. Do not implement worker, classification, extraction, file inspection, or external infrastructure.
+- **Output:** Added `202 Accepted` in-process intake, `409 trace_id_already_exists`, structured validation/rate-limit/capacity/not-found errors, bounded queue and request store adapters, status and result polling, and both requested status URL forms. The API reports queued/pending state and does not resolve or process documents.
+- **Agent and tools:** Copilot SDK in VS Code; work was handled directly without delegation. Read `log/First_prompt.txt`, this workflow log, the design, contract, package, and tests before implementation. Used Pylance diagnostics, `uv`, pytest, Ruff, mypy, import-linter, and package build.
+- **Decomposition:** Reconciled API requirements with existing schema and design; implemented application services, ports, in-memory adapters, FastAPI dependencies and handlers; regenerated OpenAPI; expanded endpoint/configuration tests; updated user-facing documentation.
+- **Representative steering:** User instruction (summarized): implement a thin, injectable FastAPI layer with `POST /v1/document-requests`, status and result GETs, rate limiting, bounded queue admission, and contract-aligned errors; do not implement worker or processing behavior. User clarified that actual file-byte enforcement belongs to verification, so intake does not inspect files.
+- **Interventions and decisions:** Preserved the contract's `/status` route and also exposed the explicitly requested `GET /v1/document-requests/{trace_id}` as a status alias. The bounded in-memory queue is non-durable and retains queued IDs until restart because no worker exists. Configured limits are 1 MiB per document and 10 MiB aggregate, but actual file-size checks are deferred to verification. Moved in-memory adapter wiring into `doceng.bootstrap` to preserve the API/infrastructure import boundary. Kept `openapi/openapi.yaml` as the checked-in contract because `docs/` is ignored in the pre-existing worktree.
+- **Review and verification:** `uv run pytest` passed (12 tests); `uv run ruff check .` and `uv run ruff format --check .` passed; `uv run mypy` passed; `uv run lint-imports` passed (3 contracts); `uv build` succeeded; Pylance workspace diagnostics returned no issues; `git diff --check` passed. Tests compare `openapi/openapi.yaml` to FastAPI's generated schema. No worker or file-verification behavior was tested because those are out of scope.
+- **Changes:**
+  - `src/doceng/api/` and `src/doceng/bootstrap.py` — dependency-injected FastAPI routes, structured handlers, and application composition.
+  - `src/doceng/application/` and `src/doceng/infrastructure/memory.py` — request lifecycle service, application errors, bounded in-memory queue, and repository.
+  - `src/doceng/config.py`, `.env.example` — 1 MiB/10 MiB verification thresholds and configurable queue capacity.
+  - `openapi/openapi.yaml` — generated contract synchronized to the API.
+  - `tests/` — success/polling, validation, duplicate trace ID, rate-limit, queue-capacity, unknown-trace, size configuration, and contract checks.
+  - `README.md`, `docs/design.md`, `docs/decisions.md`, `docs/agentic-workflow.md` — current runtime boundary, setup, contract, decision, and task record.
+
 ### 2026-11-29 — Establish initial API scaffold and developer tooling
 
 - **Ask:** Verify the project design, establish a modular-monolith Python scaffold, define the document API contract and tooling, and update the README and workflow log without implementing processing.

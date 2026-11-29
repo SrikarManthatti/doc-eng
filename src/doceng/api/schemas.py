@@ -1,7 +1,8 @@
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from doceng.domain.enums import DocumentStatus, DocumentType, RequestStatus, StorageType
 
@@ -15,6 +16,28 @@ class StorageInfo(ContractModel):
     path: str = Field(min_length=1)
     file_name: str | None = None
     content_type: str | None = None
+
+    @field_validator("path")
+    @classmethod
+    def path_must_be_relative(cls, value: str) -> str:
+        posix_path = PurePosixPath(value)
+        windows_path = PureWindowsPath(value)
+        if (
+            posix_path.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.drive
+            or ".." in posix_path.parts
+            or ".." in windows_path.parts
+        ):
+            raise ValueError("path must be a relative path without traversal")
+        return value
+
+    @field_validator("storage_type")
+    @classmethod
+    def storage_type_must_be_implemented(cls, value: StorageType) -> StorageType:
+        if value is not StorageType.LOCAL_FILESYSTEM:
+            raise ValueError("only local_filesystem storage is currently supported")
+        return value
 
 
 class DocumentInput(ContractModel):
