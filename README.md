@@ -2,8 +2,8 @@
 
 DocEng is a local-first, asynchronous document-processing project. The FastAPI
 intake API persists request state, queue entries, initial results, and audit events
-under the configured data root and exposes status and result polling. There is no
-worker or document-processing pipeline yet.
+under the configured data root, verifies local documents, and exposes status and
+result polling. There is no classification or extraction worker yet.
 
 ## Architecture and scope
 
@@ -13,7 +13,8 @@ The package is organized around the boundaries in [the design](docs/design.md):
 - `api` contains the FastAPI application, request/response models, and HTTP contract.
 - `application` contains request intake, polling, queue-capacity, and rate-limit policies.
 - `infrastructure` contains atomic filesystem ledger/result stores, a directory
-  queue, and an append-only JSONL audit writer. In-memory request adapters remain
+  queue, an append-only JSONL audit writer, and local document source/verifier
+  adapters. In-memory request adapters remain
   available for isolated use.
 - `worker` is reserved for the separate processing process.
 
@@ -22,8 +23,9 @@ classified and extracted outcomes, validation findings, review outcomes,
 technical failures, and processing records. Request and document state transitions
 are explicit and reject terminal or skipped-state transitions. Application ports
 define replaceable boundaries for ledger storage, queues, results, audit, document
-sources and verification, classification, and extraction; no infrastructure
-adapters implement these ports yet.
+sources and verification, classification, and extraction. Local filesystem source
+and verifier adapters are implemented; S3/GCS, classification, and extraction
+remain out of scope.
 
 The API validates requests, rejects duplicate trace IDs, applies per-requestor
 rate limits, and accepts requests with `202 Accepted` after persistence succeeds.
@@ -110,18 +112,19 @@ local `.env` file:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DOCENG_DATA_ROOT` | `./var/doceng` | Filesystem queue, ledger, result, audit, and temporary-write root. |
-| `DOCENG_INPUT_ROOT` | `./var/doceng/input` | Future allowed local input root. |
-| `DOCENG_MAX_DOCUMENT_SIZE_BYTES` | `1048576` | Per-document byte ceiling for the future verification component (1 MiB). |
+| `DOCENG_INPUT_ROOT` | `./var/doceng/input` | Allowed local input root. |
+| `DOCENG_MAX_DOCUMENT_SIZE_BYTES` | `1048576` | Per-document byte ceiling (1 MiB). |
 | `DOCENG_MAX_REQUEST_SIZE_BYTES` | `10485760` | Aggregate referenced-document byte ceiling for verification (10 MiB). |
+| `DOCENG_MAX_DOCUMENTS` | `100` | Maximum documents in one submission. |
 | `DOCENG_MAX_QUEUE_CAPACITY` | `100` | Maximum number of requests held in the filesystem pending queue. |
 | `DOCENG_RATE_LIMIT_REQUESTS` | `5` | Submission requests allowed in the configured window. |
 | `DOCENG_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding-window duration. |
 | `DOCENG_LOG_LEVEL` | `INFO` | Minimum level for structured JSON application logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`). |
 
-The API does not resolve or inspect document files. The configured byte ceilings
-are available to the future verification component, which must enforce actual file
-sizes. Intake validates relative local references and rejects traversal paths;
-S3/GCS values remain in the schema but are not supported.
+The API resolves and verifies local files before persistence. It blocks traversal,
+symlinks, non-regular files, mismatched MIME/extensions, unsupported formats,
+corrupt or encrypted PDF files, and configured size limits. S3/GCS values remain
+in the schema but are not supported.
 
 Application logs are written as JSON to stderr. Each request log includes the
 `trace_id` from the request header or polling URL, and `requestor_id` from its

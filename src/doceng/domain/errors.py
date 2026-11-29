@@ -8,6 +8,10 @@ class DomainValidationError(ValueError):
     pass
 
 
+class DocumentResolutionError(DomainValidationError):
+    pass
+
+
 @dataclass(frozen=True)
 class ValidationIssue:
     code: str

@@ -47,7 +47,7 @@ class DocumentInput(ContractModel):
 
 
 class SubmissionEnvelope(ContractModel):
-    documents: list[DocumentInput] = Field(min_length=1)
+    documents: list[DocumentInput] = Field(min_length=1, max_length=100)
     additional_info: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")

@@ -74,6 +74,10 @@ class ProcessingRequest:
             raise DomainValidationError(
                 "a processing request needs one or more documents"
             )
+        if len(self.documents) > 100:
+            raise DomainValidationError(
+                "a processing request supports at most 100 documents"
+            )
         document_ids = [document.document_id for document in self.documents]
         if len(document_ids) != len(set(document_ids)):
             raise DomainValidationError("document_id values must be unique")
@@ -208,3 +212,15 @@ class AuditEvent:
             for value in self.token_info.values()
         ):
             raise DomainValidationError("audit token counts must not be negative")
+
+
+@dataclass(frozen=True)
+class VerificationOutcome:
+    document_id: str
+    valid: bool
+    mime_type: str | None = None
+    size_bytes: int = 0
+    extension: str | None = None
+    error_code: str | None = None
+    message: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)

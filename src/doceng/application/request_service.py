@@ -9,7 +9,14 @@ from doceng.application.errors import (
     RequestNotFound,
     TraceIdAlreadyExists,
 )
-from doceng.application.ports import AuditWriter, JobQueue, JobRepository, ResultStore
+from doceng.application.ports import (
+    AuditWriter,
+    DocumentSource,
+    DocumentVerifier,
+    JobQueue,
+    JobRepository,
+    ResultStore,
+)
 from doceng.domain.enums import (
     DocumentStatus,
     DocumentType,
@@ -38,11 +45,15 @@ class DocumentRequestService:
         queue: JobQueue,
         result_store: ResultStore,
         audit_writer: AuditWriter,
+        document_source: DocumentSource | None = None,
+        document_verifier: DocumentVerifier | None = None,
     ) -> None:
         self._repository = repository
         self._queue = queue
         self._result_store = result_store
         self._audit_writer = audit_writer
+        self._document_source = document_source
+        self._document_verifier = document_verifier
         self._submission_lock = Lock()
 
     def submit(
@@ -59,6 +70,34 @@ class DocumentRequestService:
             )
         except (DomainValidationError, KeyError, TypeError, ValueError) as exc:
             raise InvalidProcessingRequest(str(exc)) from exc
+
+        if self._document_verifier is not None:
+            if hasattr(self._document_verifier, "verify_many"):
+                verified_request = self._document_verifier.verify_many(
+                    processing_request.documents,
+                    trace_id,
+                )
+                aggregate_rejections = tuple(
+                    outcome for outcome in verified_request if not outcome.valid
+                )
+                if aggregate_rejections:
+                    first = aggregate_rejections[0]
+                    raise InvalidProcessingRequest(
+                        first.message or "Document verification failed.",
+                    )
+            else:
+                verification_outcomes = tuple(
+                    self._document_verifier.verify(document, trace_id)
+                    for document in processing_request.documents
+                )
+                rejected = tuple(
+                    outcome for outcome in verification_outcomes if not outcome.valid
+                )
+                if rejected:
+                    first = rejected[0]
+                    raise InvalidProcessingRequest(
+                        first.message or "Document verification failed.",
+                    )
 
         now = datetime.now(UTC)
         status = transition_request(RequestStatus.RECEIVED, RequestStatus.QUEUED)

@@ -16,3 +16,4 @@ def test_document_size_limits_match_intake_policy() -> None:
 
     assert settings.max_document_size_bytes == 1024 * 1024
     assert settings.max_request_size_bytes == 10 * 1024 * 1024
+    assert settings.max_documents == 100
