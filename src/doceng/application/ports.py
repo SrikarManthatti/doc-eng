@@ -1,0 +1,68 @@
+from typing import Protocol
+from uuid import UUID
+
+from doceng.domain.models import (
+    ClassificationOutcome,
+    DocumentReference,
+    ExtractionRequest,
+    ExtractionResult,
+    ProcessingRecord,
+    ProcessingResult,
+)
+
+
+class JobRepository(Protocol):
+    def get(self, trace_id: UUID) -> ProcessingRecord | None: ...
+
+    def save(self, record: ProcessingRecord) -> None: ...
+
+
+class JobQueue(Protocol):
+    def try_enqueue(self, trace_id: UUID) -> bool: ...
+
+
+class ResultStore(Protocol):
+    def get(self, trace_id: UUID) -> ProcessingResult | None: ...
+
+    def save(self, result: ProcessingResult) -> None: ...
+
+
+class AuditEvent(Protocol):
+    trace_id: UUID
+
+
+class AuditWriter(Protocol):
+    def write(self, event: AuditEvent) -> None: ...
+
+
+class DocumentSource(Protocol):
+    def resolve(
+        self,
+        reference: DocumentReference,
+    ) -> dict[str, object]: ...
+
+
+class DocumentVerifier(Protocol):
+    def verify(
+        self,
+        reference: DocumentReference,
+    ) -> dict[str, object]: ...
+
+
+class DocumentClassifier(Protocol):
+    def classify(
+        self,
+        reference: DocumentReference,
+        verified_document: dict[str, object],
+    ) -> ClassificationOutcome: ...
+
+
+class MockExtractor(Protocol):
+    def extract(self, request: ExtractionRequest) -> ExtractionResult: ...
+
+
+class DocumentTypeRegistry(Protocol):
+    def selected_fields(
+        self,
+        document_type: object,
+    ) -> tuple[str, ...]: ...
