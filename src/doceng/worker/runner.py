@@ -5,7 +5,10 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from doceng.application.extraction_registry import ExtractionSchemaRegistry
+from doceng.application.extraction_validation import ExtractionValidator
 from doceng.application.mock_classifier import DeterministicMockClassifier
+from doceng.application.mock_extractor import DeterministicMockExtractor
 from doceng.application.processing_service import DocumentProcessingService
 from doceng.config import Settings
 from doceng.infrastructure.document_verification import LocalPdfDocumentVerifier
@@ -74,6 +77,12 @@ def create_worker(settings: Settings | None = None) -> DocumentProcessingService
         ),
         classifier=DeterministicMockClassifier(),
         max_attempts=worker_settings.max_processing_attempts,
+        extractor=DeterministicMockExtractor(),
+        document_type_registry=ExtractionSchemaRegistry(),
+        extraction_validator=ExtractionValidator(),
+        stale_processing_threshold_seconds=(
+            worker_settings.processing_stale_threshold_seconds
+        ),
     )
 
 

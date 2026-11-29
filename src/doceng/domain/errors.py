@@ -19,6 +19,10 @@ class DocumentVerificationFailure(ValueError):
         self.message = message
 
 
+class RecoverableProcessingError(Exception):
+    """Raised by an adapter when a processing failure is safe to retry."""
+
+
 @dataclass(frozen=True)
 class ValidationIssue:
     code: str

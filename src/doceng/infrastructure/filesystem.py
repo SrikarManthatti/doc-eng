@@ -40,6 +40,8 @@ from doceng.domain.models import (
     ProcessingRecord,
     ProcessingRequest,
     ProcessingResult,
+    QueueEntry,
+    QueueEntryState,
     StorageReference,
     VerificationOutcome,
 )
@@ -215,6 +217,9 @@ def _document_to_dict(document: DocumentProcessingRecord) -> dict[str, Any]:
             else None
         ),
         "extracted_info": document.extracted_info,
+        "validation_findings": [
+            _json_value(item) for item in document.validation_findings
+        ],
         "outcome_kind": document.outcome_kind.value,
         "errors": [_outcome_to_dict(error) for error in document.errors],
     }
@@ -254,6 +259,17 @@ def _document_from_dict(value: dict[str, Any]) -> DocumentProcessingRecord:
             else None
         ),
         extracted_info=value.get("extracted_info", {}),
+        validation_findings=tuple(
+            ValidationIssue(
+                code=item["code"],
+                message=item["message"],
+                location=tuple(item.get("location", ())),
+                severity=ValidationSeverity(
+                    item.get("severity", ValidationSeverity.ERROR)
+                ),
+            )
+            for item in value.get("validation_findings", ())
+        ),
         outcome_kind=ProcessingOutcomeKind(value["outcome_kind"]),
         errors=tuple(_outcome_from_dict(error) for error in value.get("errors", ())),
     )
@@ -341,6 +357,7 @@ def _result_to_dict(result: ProcessingResult) -> dict[str, Any]:
         "additional_info": result.additional_info,
         "outcome_kind": result.outcome_kind.value,
         "errors": [_outcome_to_dict(error) for error in result.errors],
+        "is_final": result.is_final,
     }
 
 
@@ -352,6 +369,7 @@ def _result_from_dict(value: dict[str, Any]) -> ProcessingResult:
         additional_info=value.get("additional_info", {}),
         outcome_kind=ProcessingOutcomeKind(value["outcome_kind"]),
         errors=tuple(_outcome_from_dict(error) for error in value.get("errors", ())),
+        is_final=value.get("is_final", False),
     )
 
 
@@ -725,6 +743,14 @@ class FilesystemJobRepository:
             return None
         return _record_from_dict(json.loads(path.read_text(encoding="utf-8")))
 
+    def list_all(self) -> tuple[ProcessingRecord, ...]:
+        if not self._root.exists():
+            return ()
+        return tuple(
+            _record_from_dict(json.loads(path.read_text(encoding="utf-8")))
+            for path in sorted(self._root.glob("*.json"))
+        )
+
     def save(self, record: ProcessingRecord) -> None:
         with self._lock:
             _create_json_exclusive(self._path(record.trace_id), _record_to_dict(record))
@@ -804,16 +830,17 @@ class FilesystemJobQueue:
                     os.rename(source, destination)
                 except FileNotFoundError:
                     continue
+                os.utime(destination, None)
                 _fsync_directory(pending)
                 _fsync_directory(processing)
                 return UUID(destination.stem)
             return None
 
     def complete(self, trace_id: UUID) -> None:
-        self._move(trace_id, "processing", "completed")
+        self._settle(trace_id, "completed")
 
     def dead_letter(self, trace_id: UUID) -> None:
-        self._move(trace_id, "processing", "dead-letter")
+        self._settle(trace_id, "dead-letter")
 
     def cancel(self, trace_id: UUID) -> None:
         with self._exclusive():
@@ -822,12 +849,28 @@ class FilesystemJobQueue:
     def retry(self, trace_id: UUID) -> None:
         self._move(trace_id, "processing", "pending")
 
-    def recover_claimed(self) -> tuple[UUID, ...]:
+    def entries(self) -> tuple[QueueEntry, ...]:
         with self._exclusive():
-            return tuple(
-                UUID(path.stem)
-                for path in sorted((self._root / "processing").glob("*.json"))
+            entries: list[QueueEntry] = []
+            locations = (
+                ("pending", QueueEntryState.PENDING),
+                ("processing", QueueEntryState.PROCESSING),
+                ("completed", QueueEntryState.COMPLETED),
+                ("dead-letter", QueueEntryState.DEAD_LETTER),
             )
+            for directory, state in locations:
+                for path in sorted((self._root / directory).glob("*.json")):
+                    entries.append(
+                        QueueEntry(
+                            trace_id=UUID(path.stem),
+                            state=state,
+                            modified_at=datetime.fromtimestamp(
+                                path.stat().st_mtime,
+                                UTC,
+                            ),
+                        )
+                    )
+            return tuple(entries)
 
     def _move(self, trace_id: UUID, source: str, destination: str) -> None:
         with self._exclusive():
@@ -837,6 +880,27 @@ class FilesystemJobQueue:
             )
             _fsync_directory(self._root / source)
             _fsync_directory(self._root / destination)
+
+    def _settle(self, trace_id: UUID, destination: str) -> None:
+        with self._exclusive():
+            target = self._root / destination / f"{trace_id}.json"
+            if target.exists():
+                return
+            other_terminal = (
+                "dead-letter" if destination == "completed" else "completed"
+            )
+            if (self._root / other_terminal / target.name).exists():
+                raise FileExistsError(
+                    f"queue entry already has terminal state: {trace_id}"
+                )
+            for source in ("processing", "pending"):
+                source_path = self._root / source / target.name
+                if source_path.exists():
+                    os.rename(source_path, target)
+                    _fsync_directory(self._root / source)
+                    _fsync_directory(self._root / destination)
+                    return
+            _create_json_exclusive(target, {"trace_id": str(trace_id)})
 
 
 class FilesystemResultStore:
@@ -850,7 +914,20 @@ class FilesystemResultStore:
             return None
         return _result_from_dict(json.loads(path.read_text(encoding="utf-8")))
 
+    def list_all(self) -> tuple[ProcessingResult, ...]:
+        if not self._root.exists():
+            return ()
+        return tuple(
+            _result_from_dict(json.loads(path.read_text(encoding="utf-8")))
+            for path in sorted(self._root.glob("*.json"))
+        )
+
     def save(self, result: ProcessingResult) -> None:
+        existing = self.get(result.trace_id)
+        if existing is not None and existing.is_final:
+            if existing == result:
+                return
+            raise FileExistsError(f"final result already exists: {result.trace_id}")
         _write_json_atomic(
             self._root / f"{result.trace_id}.json",
             _result_to_dict(result),

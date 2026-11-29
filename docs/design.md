@@ -6,7 +6,7 @@
 
 **Architecture:** Modular monolith with a FastAPI intake/status API, a separate worker, filesystem queue/ledger/results/audit, and explicit ports/adapters. No database, message broker, cloud storage integration, real LLM, external API or UI is required for the local exercise.
 
-**Implemented boundary:** The API validates and verifies local PDF references, persists ledger/result/audit state and a bounded filesystem queue, then returns typed acceptance. A standalone single-consumer worker re-verifies and deterministically classifies documents. Extraction remains outside the implemented scope.
+**Implemented boundary:** The API validates and verifies local PDF references, persists ledger/result/audit state and a bounded filesystem queue, then returns typed acceptance. A standalone single-consumer worker re-verifies, deterministically classifies, routes to a versioned mock extraction schema, validates the assembled result, and reconciles stale filesystem work on restart.
 
 ## 1. Executive recommendation
 
@@ -16,9 +16,9 @@ Implement a request lifecycle with the following steps:
 2. Intake validates the OpenAPI/Pydantic contract, unique trace ID, document storage metadata, supported document types, and size policy.
 3. API resolves each source safely under the configured local input root, checks existence, regular-file status, extension, MIME/content consistency, file integrity/parseability, and per-file and aggregate size thresholds.
 4. API stages the initial ledger/result and audit event, then enqueues a manifest; it compensates persisted state if a later intake write fails and returns `202 Accepted` only after durable local writes succeed. The filesystem does not provide a multi-file transaction.
-5. Worker claims the job, reads verified document contents, and classifies each document using the deterministic mock classification service. Classification output is persisted for downstream routing.
-6. Classification audit records the selected mock prompt, simulated response, duration, and token estimates without invoking a real LLM or sending document contents externally.
-7. Unclassified or mismatched documents become `NEEDS_REVIEW`; technically successful processing is marked `COMPLETED`. Results are saved before terminal ledger and queue state.
+5. Worker claims the job, verifies document contents, and classifies each document using the deterministic mock classification service. Extraction routing uses only verified context and the classifier category; the declared type remains a hint and mismatch finding.
+6. The category registry selects a versioned schema. A deterministic mock extractor produces synthetic typed fields, and the validator checks required fields, types and formats. It does not apply undocumented business rules.
+7. Unclassified or unsupported categories stop before extraction. Schema findings and declared-type mismatches become per-document `NEEDS_REVIEW` decisions; request processing completes with business outcomes. Recoverable technical failures use bounded retries; other technical failures are terminal. Final results are saved before terminal ledger and queue state.
 8. Client polls status and retrieves results by `trace_id`.
 
 This design is asynchronous, but not stateless. Filesystem state is shared by the API and worker and is deliberately the local persistence mechanism.
@@ -192,7 +192,7 @@ requestor-id: local-demo
 - The default in-memory submission limit is five requests per 60 seconds per `requestor-id`; both values are configurable. The limiter is process-local and returns `429` with rate-limit headers and `Retry-After`.
 
 Response `202` includes `trace_id`, `status`, `status_url`, `result_url`. The client-supplied trace ID is the identifier throughout; do not generate a separate request UUID.
-The API returns `202` only after verification and successful filesystem persistence. Duplicate trace IDs return `409`; capacity includes pending and processing manifests. The queue claim and recovery behavior target one worker; multi-worker exactly-once processing is not provided. The scoped implementation stops after deterministic classification and routing; extraction is not implemented.
+The API returns `202` only after verification and successful filesystem persistence. Duplicate trace IDs return `409`; capacity includes pending and processing manifests. The queue claim and recovery behavior target one worker; multi-worker exactly-once processing is not provided. The worker completes deterministic classification, schema-driven mock extraction, validation, and result aggregation.
 
 ### Status and result endpoints
 
@@ -234,7 +234,7 @@ The ledger is not the detailed evidence trail and does not need to retain comple
 
 ### Result store
 
-A result JSON per trace ID contains request-level outcome and per-document result records: document ID, declared and classified type, extracted fields, validation findings, decision, timestamps, and safe errors. Monetary values should be decimal strings.
+A result JSON per trace ID contains request-level outcome and per-document result records: document ID, declared and classified type, extracted fields, validation findings, decision, timestamps, and safe errors. Monetary values are decimal strings. The initial result record is marked non-final; the worker's final result is persisted before request terminal state.
 
 ### Audit — evidence of what happened
 
@@ -274,8 +274,8 @@ var/doceng/
 - Atomic JSON writes: temporary file, flush/close, atomic replace on same filesystem.
 - Claim: atomic move pending manifest to processing.
 - Audit: append event; audit write failure must be visible and must not be represented as successful audit persistence.
-- Recovery: reconcile orphaned ledger entries, stale processing manifests and results before considering request terminal.
-- Retries: bounded, configurable retries for transient technical failures only. Do not retry missing/invalid/corrupt/unsupported inputs or business findings.
+- Recovery: reconcile orphaned ledger entries, stale processing manifests and final results before considering request terminal. A configurable stale threshold prevents active claims from being reclaimed.
+- Retries: bounded, configurable retries for explicitly recoverable technical failures only. The worker retries timeouts, `RecoverableProcessingError`, and OS errors with `EAGAIN`, `EINTR`, or `ETIMEDOUT`; unknown exceptions, verification failures, unsupported inputs and business findings are not retried.
 - Duplicate execution: use trace ID as stable job identity and avoid overwriting terminal results. No distributed exactly-once guarantee.
 
 ## 9. Ports and extensibility
@@ -285,8 +285,8 @@ Core ports: `JobRepository`, `JobQueue`, `ResultStore`, `AuditWriter`, `Document
 - `DocumentSource` interface is storage-kind aware. Implement local filesystem adapter; define S3/GCS adapter shapes but do not implement credentials, clients or network connections.
 - `DocumentVerifier` performs safe path containment, file existence, extension/MIME/signature checks, parser validation and size limits.
 - `DocumentClassifier` returns normalized classification. The demo adapter is mock/deterministic.
-- `MockExtractor` accepts classified type, selected schema/fields and verified document context, then returns deterministic data. It emits mock prompt/invocation/response/token-estimate metadata to the audit interface. No real model client or external connection is allowed.
-- Document registry maps classification to extraction fields/schema and validation/business policy.
+- `MockExtractor` accepts the classifier category, selected schema/fields and verified document context, then returns deterministic synthetic data. It emits explicitly mock prompt/invocation/response, estimated token counts and duration to the audit interface. No real model client or external connection is allowed.
+- The document registry maps the classifier category to a versioned extraction schema. Validation findings are limited to that schema's required fields, types and formats; no implicit arithmetic or policy rules are applied.
 
 ## 10. Security and privacy considerations
 
@@ -307,15 +307,15 @@ uv sync --all-groups
 uv run uvicorn doceng.bootstrap:app --reload
 ```
 
-The OpenAPI contract and Swagger UI are available from FastAPI. Start `uv run doceng-worker` in a separate process using the same `DOCENG_DATA_ROOT` and `DOCENG_INPUT_ROOT`. The worker finishes an in-progress request on graceful shutdown and recovers claimed manifests on restart. Classification is implemented; extraction is intentionally not implemented.
+The OpenAPI contract and Swagger UI are available from FastAPI. Start `uv run doceng-worker` in a separate process using the same `DOCENG_DATA_ROOT` and `DOCENG_INPUT_ROOT`. The worker finishes an in-progress request on graceful shutdown and reconciles stale claimed manifests on restart using `DOCENG_PROCESSING_STALE_THRESHOLD_SECONDS`. Mock extraction and schema validation are implemented without external calls.
 
 ## 12. Testing and verification
 
-Unit tests: trace UUID/uniqueness, request schema, path containment/symlink rejection, per-document and aggregate size thresholds, MIME/extension/signature mismatch, parser failures, classifier registry, field selection, mock output determinism, token estimate recording, audit events and atomic writes, state transition rules, retry policy.
+Unit tests: trace UUID/uniqueness, request schema, path containment/symlink rejection, per-document and aggregate size thresholds, MIME/extension/signature mismatch, parser failures, classifier/extraction registries, classification-driven field selection, mock output determinism, schema validation, token estimate recording, audit events and atomic writes, state transition rules, bounded retries and stale recovery.
 
 API integration: valid multi-document request accepted; invalid UUID; duplicate trace ID; malformed request; missing file; unsupported S3/GCS source; path traversal; per-file/aggregate oversize; status/result lifecycle; unknown trace ID.
 
-Worker integration: verification/classification/extraction sequence; classification-driven fields; mock prompt/response audit and token estimates; no network invocation; result/ledger/audit consistency; business findings vs technical failure; retry exhaustion and dead-letter; recovery.
+Worker integration: verification/classification/extraction sequence; classification-driven fields; mock prompt/response audit and token estimates; no network invocation; single- and multi-document result/ledger/audit consistency; business findings vs technical failure; retry exhaustion and dead-letter; stale/orphan reconciliation and final-result recovery.
 
 CI checks: Ruff format/lint, type checks, pytest, coverage target, package/build check, dependency and secret scans as time permits. Synthetic fixtures only.
 
@@ -357,7 +357,7 @@ Review each diff, run focused tests then full verification, inspect OpenAPI and 
 
 ## 16. Limitations and future production shape
 
-Limitations: local state not shared across machines; single worker; no multi-replica safety; disk loss risk; no transactional database; audit not tamper-proof; no real LLM or storage integrations; no authentication or tenant isolation; client-side trace UUID reuse returns conflict; a path on caller's machine is not accessible unless shared/mounted; mock token counts are estimates.
+Limitations: local state not shared across machines; single worker; no multi-replica safety; disk loss risk; no transactional database; audit not tamper-proof; no real LLM or storage integrations; synthetic invoice/payslip schemas are demonstration schemas, not a production tax/payroll policy; no authentication or tenant isolation; client-side trace UUID reuse returns conflict; a path on caller's machine is not accessible unless shared/mounted; mock token counts are estimates.
 
 Future replacements behind ports: local source → GCS/S3 adapters; directory queue → Pub/Sub or other broker; ledger → database; results → object store/database; audit → protected audit platform; mock classification/extraction → model service with explicit controls. Production requires idempotent consumers, consistency strategy, authn/authz, data retention, redaction, encryption, monitoring, replay and concurrency controls.
 
@@ -371,12 +371,12 @@ Future replacements behind ports: local source → GCS/S3 adapters; directory qu
 - [ ] Storage metadata includes local filesystem, S3 and GCS contract values; only local filesystem implemented.
 - [ ] Document verification includes actual content/MIME, extension, parse/integrity and path checks.
 - [ ] Per-document and aggregate request size thresholds enforced.
-- [ ] Classification occurs before extraction and controls field/schema selection.
+- [x] Classification occurs before extraction and controls field/schema selection.
 - [ ] Mock classification/extraction; no real LLM/network call.
 - [ ] Audit captures prompt, simulated response, token estimates and workflow evidence.
 - [ ] Ledger reflects current operational state and remains distinct from audit.
 - [ ] Worker writes result before ledger terminal completion.
-- [ ] Business findings distinct from technical failures.
+- [x] Business findings distinct from technical failures.
 - [ ] Tests cover happy path and meaningful failure paths.
 - [ ] Verification command, README and supporting docs included.
 
