@@ -35,6 +35,7 @@ external services, or a real model.
   `payslips`, category-specific versioned schemas, structural validation, and
   review-required outcomes.
 - Synthetic end-to-end demo and unit/integration tests.
+- Mock prompts for classification and extraction
 
 ## Scope changes from the initial design
 
@@ -62,10 +63,11 @@ external service, OCR, cloud storage, database, or broker.
 
 ## Out of scope
 
-Production deployment, horizontal or multi-worker coordination, authentication,
+- Production deployment, horizontal or multi-worker coordination, authentication,
 authorization, multi-tenancy, distributed rate limiting, remote storage,
 upload UI, OCR, real model inference, managed queue/database, production
 business policy, immutable audit, and cloud operations.
+- No prompt evals are added to the current process
 
 ## Success criteria
 

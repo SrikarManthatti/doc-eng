@@ -1,0 +1,26 @@
+You are implementing DocEng domain layer, and application interfaces.
+Read Design.md, and openapi contract and existing project structure.
+
+TASK: Implement domain models, processing-state rules and application facing component interfaces
+
+Requirements:
+1. Implement vlaidated modesl for processing request, document reference, doc processing records, classification outcome (us document_type_ai), extraction request results, processing result, validation and error representations
+2. Clearly seperate and distinguish tech failures to business level validation failurs and review required outcomes
+3. define and implement request and per document state machine as per design.md and reject any invalid request
+4. degine interface for document storage, queue, ledger, audit writer, result storing, classification, extraction, doc verification
+ 5. You have to follow the proces of degining interffaces to be swapplable for future references without domain changes
+
+ DoNot:
+ 1. Implement filesystem adapaters now, and also no implement fastapi routes
+ 2. Implement actual document orchestraion yet
+ 3. No db or distributed infra as mentioend in design.md, and not calling any LLM or external cloud provider
+ 4. avioud unnecessary abstractiona nd generic framework code
+ Acceptance:
+ 1. models are clear typed and validated, any invalid transaction are rejected
+ 2. domain code doesnot depend on the infrastructure or api framwoek details
+ 3. ledger state transisition are defined and easily testable
+ 4. no unnecessary placeholder layer or abstractions
+ 5. No todo or unnecessary notes in the comments or docsttrings
+ 6. No duplicated or unnecessary tests that are already tested. 
+
+ Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)

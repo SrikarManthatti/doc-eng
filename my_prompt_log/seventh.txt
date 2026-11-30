@@ -1,0 +1,30 @@
+Read design.md, domain models, processing state definitions, classifier, queue, ledger, worker, result-store interfaces, and audit requirements.
+
+TASK: Implement Doceng's classification-dependent mock extraction, extraction validation/result assembly, and local filesystem-backed retry, recovery, and reconciliation mechanisms.
+
+Requirements:
+1. Mock Extraction & Routing:
+   - Implement the extraction interface and a schema/field registry for supported categories.
+   - Route extraction fields deterministically using the verified document context and classifier output (never solely caller-supplied document_type); block extraction if verification or classification fails, and handle unsupported categories gracefully.
+   - Produce typed outputs using synthetic fixtures/rules, recording versioned mock prompts/responses (explicitly labelled as mock), estimated token counts, duration, and trace_id/document_id audit events.
+2. Validation & Result Assembly:
+   - Validate extracted outputs against category schemas (required fields, types, formats) and only the business rules explicitly defined in design.md.
+   - Produce structured findings that clearly differentiate valid outcomes, validation/business findings, review-required states, and technical failures.
+   - Assemble per-document and aggregated multi-document request results matching the API contract, persisting them via the result-store interface before exposure and logging audit events.
+3. Retry, Recovery & Reconciliation:
+   - Implement configurable, bounded retries for explicitly recoverable failures, transitioning non-recoverable failures to terminal states with structured failure reasons.
+   - Implement worker restart recovery using configurable stale-processing thresholds to reconcile persisted queue entries with ledger state and recover eligible incomplete requests safely under the single-consumer model.
+   - Record all retry and recovery events in the audit trail with trace_id correlation, and keep all three components decoupled from FastAPI and concrete filesystem/worker infrastructure details.
+4. Verification & Reporting:
+   - Write comprehensive unit/integration tests covering extraction routing, schema/business validation states, multi-document aggregation, bounded retries, and restart reconciliation.
+   - Run all tests and checks, then summarize supported schemas, validation/recovery semantics, filesystem consistency assumptions/duplicate-processing limitations, and any deviations from design.md.
+
+DoNot:
+- make real LLM, AI provider, cloud, or external network/API calls.
+- trust caller-supplied document_type as the sole extraction routing mechanism or perform business validation inside the mock extractor.
+- invent undocumented business rules, modify source documents, or treat review-required outcomes as technical failures.
+- introduce distributed locking, distributed infrastructure, or multiple workers.
+- claim exactly-once execution, silently discard requests, retry indefinitely, or overwrite existing audit evidence.
+- couple extraction, validation, or result assembly logic to FastAPI or filesystem implementation details.
+
+Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)

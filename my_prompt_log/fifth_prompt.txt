@@ -1,0 +1,17 @@
+You are implementing DocEng domain layer, and application interfaces.
+Read Design.md, and openapi contract and existing project structure.
+TASK: Implement the document resolver and verification pipeline for the local filesystem provider.
+
+Requirements:
+1. Implement the local storage provider using the storage abstraction (keep the application workflow decoupled from raw filesystem paths)
+2. Resolve document references strictly within the configured input root as read-only regular files, blocking path traversal and symlink escapes
+3. Enforece the document size limits (and document list limits that are defined)
+4. Identify and validate supported formats by cross-checking file extensions, MIME info
+5. Reject extension/content mismatches, unsupported types, and basic corruption failures (pass proteccted, encrypted files)
+6. Verification should run befor classification, log all verification event to audit trail and also normal logging. eturns typed outcomes/structured errors, and blocks rejected documents from advancing
+
+Donot:
+1.Do not implement S3/GCS, OCR, extraction, or LLM/external API calls. Never modify or delete input files
+
+
+ Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)
