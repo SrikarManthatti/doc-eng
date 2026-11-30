@@ -1,5 +1,5 @@
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -108,3 +108,49 @@ class RequestResultResponse(ContractModel):
     documents: list[DocumentResult]
     additional_info: dict[str, Any] = Field(default_factory=dict)
     errors: list[ApiError] = Field(default_factory=list)
+
+
+class HealthResponse(ContractModel):
+    status: Literal["ok"]
+    service: Literal["doceng"]
+
+
+class ReadinessResponse(ContractModel):
+    status: Literal["ready", "not_ready"]
+    worker_status: Literal["running", "stale", "missing"]
+    queue_available: bool
+    persistence_available: bool
+    input_available: bool
+
+
+class QueueDiagnostics(ContractModel):
+    capacity: int
+    pending: int
+    processing: int
+    completed: int
+    dead_letter: int
+    remaining_capacity: int
+
+
+class RuntimeConfiguration(ContractModel):
+    max_document_size_bytes: int
+    max_request_size_bytes: int
+    max_documents: int
+    max_queue_capacity: int
+    max_processing_attempts: int
+    processing_stale_threshold_seconds: float
+    worker_poll_interval_seconds: float
+    rate_limit_requests: int
+    rate_limit_window_seconds: int
+    log_level: str
+
+
+class OperationalDiagnostics(ContractModel):
+    worker_status: Literal["running", "stale", "missing"]
+    worker_heartbeat_age_seconds: float | None
+    queue: QueueDiagnostics
+    pending_requests: int
+    processing_failures: int
+    recovery_events: int
+    rate_limit: dict[str, int]
+    runtime: RuntimeConfiguration

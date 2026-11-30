@@ -19,6 +19,22 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Implement observability and end-to-end verification
+
+- **Ask:** Add structured application logging, health/readiness and safe operational diagnostics, then extend the automated verification suite and repeatable local demonstration for the full document lifecycle.
+- **Output:** Added JSON application-log metadata with trace/document correlation, API/worker heartbeat readiness state, safe queue/failure/recovery/rate-limit/runtime diagnostics, contract endpoints, a synthetic in-process E2E demo, health/diagnostics/logging tests, and synchronized README/OpenAPI documentation.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without delegation. Read the workflow log and design/OpenAPI/implementation/tests before editing, then used Ruff, pytest, FastAPI OpenAPI generation, mypy, import-linter, and the repeatable verification script.
+- **Decomposition:** Unified JSON log fields; added worker heartbeat and readiness; exposed diagnostics through existing application ports; extended API schemas/routes/OpenAPI; added health/logging tests and a temporary-runtime demo; updated documentation and this log.
+- **Representative steering:** User instruction (summarized): keep logs operational and distinct from audit, correlate trace/document stages, provide basic and worker-aware readiness, expose only safe diagnostics, exercise the existing lifecycle with clean synthetic fixtures, run all checks, and document actual results without claims for unrun checks.
+- **Interventions and decisions:** `/health` reports process availability and `/ready` additionally requires persistence/input availability and a fresh worker heartbeat. `/v1/diagnostics` deliberately omits filesystem paths and document/extracted values. The worker heartbeat is an operational filesystem record, not an audit event.
+- **Review and verification:** Executed and passed `uv run pytest -q` (54 tests), `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` (31 source files), `uv run lint-imports` (3 contracts), `uv run python scripts/verify_e2e.py`, and `git diff --check`. The OpenAPI equality test passed in the pytest suite.
+- **Changes:**
+  - `src/doceng/api/logging.py`, `routes.py`, `schemas.py`, `main.py` — structured metadata and operational endpoints.
+  - `src/doceng/application/request_service.py`, `processing_service.py` — application lifecycle logging and heartbeat integration.
+  - `src/doceng/worker/runner.py` — local worker heartbeat.
+  - `src/doceng/infrastructure/filesystem.py` — correlated verification and queue operational logs.
+  - `scripts/verify_e2e.py`, `tests/integration/test_api_contract.py`, `openapi/openapi.yaml`, `README.md` — repeatable demo, verification coverage, and contract/docs.
+
 ### 2026-11-29 — Implement mock extraction and filesystem reconciliation
 
 - **Ask:** Complete classification-dependent mock extraction, schema validation/result assembly, bounded retry, worker restart recovery, reconciliation, tests, and current documentation without external calls or infrastructure.

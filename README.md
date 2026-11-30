@@ -162,8 +162,37 @@ PDF parsing and checks page presence before classification. S3/GCS values remain
 in the schema but are not supported.
 
 Application logs are written as JSON to stderr. Each request log includes the
-`trace_id` from the request header or polling URL, and `requestor_id` from its
-header; unavailable identities are emitted as `null`.
+`trace_id` from the request header or polling URL, `requestor_id` from its
+header when available, and `document_id` for document-stage events. Logs include
+component, event, timestamp, stage, and outcome metadata; they are separate from
+the append-only audit trail. Log fields contain no extracted values or document
+contents.
+
+## Health and operational diagnostics
+
+- `GET /health` confirms basic API process availability.
+- `GET /ready` reports `200` only when persistence and input storage are available
+  and a fresh worker heartbeat is present; otherwise it returns `503`.
+- `GET /v1/diagnostics` reports queue capacity/counts, pending work, worker
+  heartbeat status, failure/dead-letter counts, recovery-event count, rate-limit
+  settings, and safe runtime limits. It does not expose filesystem paths,
+  document contents, extracted values, or secrets.
+
+The worker writes a local heartbeat at `DOCENG_DATA_ROOT/worker/heartbeat.json`.
+Its status becomes stale after 30 seconds or ten worker poll intervals, whichever
+is greater.
+
+## Repeatable local verification
+
+Run the synthetic end-to-end demonstration against a clean temporary runtime:
+
+```bash
+uv run python scripts/verify_e2e.py
+```
+
+The demonstration submits an invoice and payslip, runs the local mock worker,
+polls status, retrieves the persisted results, calls health/readiness/diagnostics,
+and prints only safe operational output. It creates no external network calls.
 
 ## Developer checks
 
