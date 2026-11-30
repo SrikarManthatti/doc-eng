@@ -3,6 +3,4 @@ version: "1"
 model_name: doceng-deterministic-mock-v1
 prompttext: "Classify the verified document as a payslip. Return only the payslips category."
 generation_config:
-  temperature: 0
   max_output_tokens: 32
-  deterministic: true

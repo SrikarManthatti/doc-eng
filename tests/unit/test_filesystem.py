@@ -269,7 +269,7 @@ def test_verifier_rejects_mismatch_encrypted_and_corrupt_files(tmp_path) -> None
     encrypted_outcome = verifier.verify(encrypted_reference)
 
     assert not mismatch_outcome.valid
-    assert mismatch_outcome.error_code == "extension_content_mismatch"
+    assert mismatch_outcome.error_code == "unsupported_type"
     assert not encrypted_outcome.valid
     assert encrypted_outcome.error_code == "encrypted_document"
 

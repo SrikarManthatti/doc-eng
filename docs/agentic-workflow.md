@@ -19,6 +19,60 @@ For recurring work, preserve the headings in the template below. Summarize promp
 
 ## Entries
 
+### 2026-11-29 — Finalize documentation and local handover
+
+- **Ask:** Reconcile all developer-facing documentation with `design.md`, the
+  implemented API/worker, tests, and prior workflow records; provide accurate
+  operation and verification guidance plus a repeatable synthetic demonstration.
+- **Output:** Rewrote README, intent, design, architecture, decisions, operation,
+  and verification guidance around the current filesystem-backed API/worker,
+  updated scope/deviations, and expanded the in-process demo to cover a successful
+  invoice, a classifier-routed payslip declared as the wrong type, an unclassified
+  review outcome, status polling, result retrieval, and audit evidence.
+- **Agent and tools:** Copilot SDK in VS Code; handled directly without
+  delegation. Read implementation, tests, design, docs, and prior workflow log;
+  used workspace views/search, `uv`, pytest, Ruff, mypy, import-linter, and Git
+  diff checks.
+- **Decomposition:** Reconciled actual API/configuration and worker behavior;
+  corrected two implementation/documentation mismatches; updated handover docs
+  and the synthetic demo; ran setup, tests, checks, and demo; recorded exact
+  results and limitations.
+- **Representative steering:** User instruction (summarized): document only
+  implemented behavior; preserve design intent; describe setup, API/worker,
+  formats, limits, retries/recovery, audit, testing, and known gaps; do not claim
+  production readiness, real LLM integration, cloud storage, or unrun test/CI
+  results; run setup and demo where possible.
+- **Interventions and decisions:** The API intake verifier previously accepted
+  image formats that the PDF-only worker could not process; intake now rejects
+  non-PDF formats. `DOCENG_MAX_DOCUMENTS` was exposed in settings/diagnostics
+  but its lower configured value was not enforced; the request service now
+  enforces it and settings constrain its maximum to the schema's 100-document
+  ceiling. Three previously ignored/empty handover docs are now tracked by
+  removing their `.gitignore` exclusions. The demo remains in-process and is
+  explicitly not represented as a live multi-process smoke test.
+- **Review and verification:** `uv sync --all-groups` and `mkdir -p
+  var/doceng/input` passed. `uv run pytest -q` passed (55 tests);
+  `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`
+  (31 source files), `uv run lint-imports` (3 contracts), the synthetic
+  `uv run python scripts/verify_e2e.py`, and `git diff --check` passed. The
+  demo confirmed `QUEUED` to `COMPLETED`, one completed invoice, two
+  `NEEDS_REVIEW` documents, classifier-driven payslip fields, and five mock
+  classification/extraction audit events. No CI workflow/run or live separate
+  API/worker process test was performed.
+- **Changes:**
+  - `README.md`, `docs/intent.md`, `docs/design.md`, `docs/architecture.md`,
+    `docs/decisions.md`, `docs/operate.md`, `docs/verify.md` — current system
+    description, operational/verification handover, scope, limitations, and
+    decisions.
+  - `scripts/verify_e2e.py` — synthetic multi-document classification,
+    extraction, review, polling, result, and audit demonstration.
+  - `src/doceng/application/request_service.py`, `bootstrap.py`, `config.py`,
+    `src/doceng/infrastructure/filesystem.py` — enforce configured count limit
+    and PDF-only intake.
+  - `tests/integration/test_api_contract.py`, `tests/unit/test_filesystem.py` —
+    configurable count-limit and updated unsupported-format behavior tests.
+  - `.gitignore` — stop excluding requested handover documentation.
+
 ### 2026-11-29 — Implement observability and end-to-end verification
 
 - **Ask:** Add structured application logging, health/readiness and safe operational diagnostics, then extend the automated verification suite and repeatable local demonstration for the full document lifecycle.

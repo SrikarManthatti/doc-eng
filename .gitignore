@@ -12,6 +12,3 @@ build/
 dist/
 var/
 log/
-docs/architecture.md
-docs/operate.md
-docs/verify.md

@@ -1,47 +1,81 @@
-# Intent
+# Project intent
 
-## Problem statement
-Build a local-first asynchronous document processing workflow that accepts one or more document references, verifies files, classifies them, selects extraction fields, simulates extraction, validates results and allows clients to poll progress/results.
+## Purpose
 
-## Intended users
-- Developers and assessors evaluating a compact AI-engineering workflow.
-- API clients submitting document-processing requests and polling outcomes.
+Provide a compact, locally runnable asynchronous document-processing workflow
+for developers and assessors. It demonstrates safe local-file intake, explicit
+request lifecycle state, classifier-driven extraction schema selection,
+validation, audit evidence, and recovery without requiring cloud credentials,
+external services, or a real model.
 
-## Assumptions
-- Python 3.11+ and local filesystem are available.
-- Documents are placed under a configured input directory.
-- Requests use a client-supplied UUID `trace_id` unique across retained requests.
-- Sample data is synthetic. Classification and extraction are deterministic mocks; no real LLM is called.
-- Local single-worker execution is sufficient for the exercise.
-- Solution is a monolithic implementation, however while productionizing it will be converted to Microservices architecture
-- Extraction schemas/fields are predefined, in addition to the business/ai rules that needs to be run after extraction
+## Users and use cases
 
+- Developers can run and inspect the API/worker lifecycle on synthetic files.
+- API clients can submit one or more local PDF references and poll status and
+  results using a caller-supplied UUID.
+- Assessors can verify classification-driven routing, extraction validation,
+  failure/review outcomes, operational diagnostics, and filesystem recovery.
 
-## Constraints
-- Approximately three-hour implementation.
-- No database, queue broker, cloud credentials, S3/GCS clients, external API or real model call.
-- Per-document and aggregate file size limits must be configurable and enforced.
-- Contract should be extensible to cloud storage kinds.
+## Implemented scope
 
-## In scope
-- Accept document-processing requests through a REST API.
-- Accept multiple documents within a single request (`documents[]`), and `additional_info` to get any metadata info
-- Each request is related to one application - included in the `additional_info`
-- Resolve document references against a configured local input directory and prevent path traversal and unauthorised file system access
-- Enforce per document and total document size limits
-- Consumers will submit requests to an endpoint (receive 202 accepted), poll a `status` endpoint, use `results` endpoint to get the results back
-- Ledger system stores the state of the processing,  and audit store the full llm history audit for any future purposes
-- Only matching document_type with ai classified document_type would get the extracted results
+- FastAPI request submission, status alias and status endpoint, result endpoint,
+  health/readiness endpoints, and safe runtime diagnostics.
+- Required `trace-id` UUID and `requestor-id` headers, duplicate protection,
+  structured API errors, and configurable in-memory sliding-window rate limit.
+- Local filesystem source resolution under a configured input root, symlink
+  and traversal rejection, PDF extension/signature/EOF checks, parser
+  verification, encrypted/corrupt PDF rejection, and configurable byte limits.
+- Filesystem-backed request ledger, bounded directory queue, initial/final
+  result files, atomic JSON replacement, append-only per-request JSONL audit,
+  and worker heartbeat.
+- Standalone sequential worker with explicit lifecycle transitions, bounded
+  retries for selected recoverable technical errors, and stale/inconsistent
+  state recovery.
+- Deterministic mock classification and extraction for `invoice` and
+  `payslips`, category-specific versioned schemas, structural validation, and
+  review-required outcomes.
+- Synthetic end-to-end demo and unit/integration tests.
 
+## Scope changes from the initial design
+
+The initial scaffold described intake-only behavior and an in-memory queue
+while the worker and extraction stages were future work. The implementation
+now has filesystem persistence, a directory queue, a standalone worker, mock
+extraction, schema validation, bounded retry/recovery, and operational
+health/diagnostics.
+
+The implementation remains a local-first modular monolith, not the originally
+suggested future microservices deployment. It supports only local PDFs in the
+end-to-end worker pipeline. S3/GCS remain enum values without adapters. The
+classifier and extractor are deterministic mocks; there is no real LLM,
+external service, OCR, cloud storage, database, or broker.
+
+## Constraints and assumptions
+
+- Python 3.11+ and `uv`; no Docker, credentials, or remote dependencies.
+- Input files are staged under a local configured root before submission.
+- One API process and one worker share one filesystem root.
+- Synthetic inputs only; audit and result data are local and not
+  compliance-grade.
+- A retained `trace-id` is unique; reuse returns conflict rather than
+  overwriting existing state.
 
 ## Out of scope
-- S3/GCS connection implementation, upload UI, production auth/multi-tenancy, distributed queue, horizontal worker scaling, real LLM inference, immutable/compliance-grade audit service.
-- Not integrating with external databases, or warehouses
+
+Production deployment, horizontal or multi-worker coordination, authentication,
+authorization, multi-tenancy, distributed rate limiting, remote storage,
+upload UI, OCR, real model inference, managed queue/database, production
+business policy, immutable audit, and cloud operations.
 
 ## Success criteria
-- OpenAPI request/response contract; unique trace ID; traceability in logs, ledger, audit, queue and results.
-- Multi-document submission with `additional_info`.
-- Safe file verification, content/MIME/extension checks, parser/integrity verification and size controls.
-- Classification before extraction and field selection based on classified type.
-- Mock invocation audit with prompts, simulated responses and token estimates.
-- End-to-end local API/worker/result workflow and automated tests.
+
+- A clean checkout can install from the lockfile and run tests and the local
+  demonstration.
+- API acceptance is durable in local filesystem state before returning 202.
+- Clients can observe request and document status and retrieve results.
+- Classification determines the extraction schema; declared-type mismatches and
+  unclassified documents are visible review outcomes.
+- Audit evidence is correlated by trace/document ID and explicitly labels mock
+  data and estimated token counts.
+- Documentation accurately states implemented behavior, verification evidence,
+  and known limitations without implying production readiness.
