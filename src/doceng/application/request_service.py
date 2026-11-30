@@ -52,13 +52,17 @@ class DocumentRequestService:
         audit_writer: AuditWriter,
         document_source: DocumentSource | None = None,
         document_verifier: DocumentVerifier | None = None,
+        max_documents: int = 100,
     ) -> None:
+        if not 1 <= max_documents <= 100:
+            raise ValueError("max_documents must be between 1 and 100")
         self._repository = repository
         self._queue = queue
         self._result_store = result_store
         self._audit_writer = audit_writer
         self._document_source = document_source
         self._document_verifier = document_verifier
+        self._max_documents = max_documents
         self._submission_lock = Lock()
 
     def submit(
@@ -85,6 +89,11 @@ class DocumentRequestService:
             )
         except (DomainValidationError, KeyError, TypeError, ValueError) as exc:
             raise InvalidProcessingRequest(str(exc)) from exc
+
+        if len(processing_request.documents) > self._max_documents:
+            raise InvalidProcessingRequest(
+                f"The request exceeds the {self._max_documents}-document limit."
+            )
 
         if self._document_verifier is not None:
             if hasattr(self._document_verifier, "verify_many"):

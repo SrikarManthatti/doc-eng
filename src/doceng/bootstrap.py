@@ -34,6 +34,7 @@ def create_app(
                 app_settings.max_request_size_bytes,
                 audit_writer,
             ),
+            max_documents=app_settings.max_documents,
         )
     return create_api_app(app_settings, service)
 
