@@ -268,6 +268,30 @@ async def test_queue_capacity_rejection_is_structured_and_configurable(
 
 
 @pytest.mark.anyio
+async def test_configured_document_count_limit_is_enforced() -> None:
+    app = create_app(Settings(max_documents=1))
+    body = _submission_body()
+    second_document = dict(body["documents"][0])
+    second_document["document_id"] = "invoice-2"
+    body["documents"].append(second_document)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/v1/document-requests",
+            headers=_headers(),
+            json=body,
+        )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == (
+        "The request exceeds the 1-document limit."
+    )
+
+
+@pytest.mark.anyio
 async def test_rate_limit_is_configurable_per_requestor() -> None:
     app = create_app(
         Settings(

@@ -1,0 +1,20 @@
+id: extract-payslips-v1
+version: "1"
+model_name: doceng-mock-extractor-v1
+prompttext: |
+  Extract payslip fields from the verified document content.
+
+  Return one JSON object containing only the selected fields from this schema:
+  - employee_name: non-empty string
+  - pay_period: year and month in YYYY-MM format
+  - gross_pay: decimal string with two fractional digits
+  - net_pay: decimal string with two fractional digits
+  - currency: three-letter uppercase currency code
+  - department: optional non-empty string
+
+  Use only values explicitly present in the document. Do not infer, calculate,
+  or correct values. Omit optional fields that are not present. If a required
+  value is missing or ambiguous, do not fabricate it; omit it so validation can
+  flag the missing field. Return JSON only, with no prose or markdown.
+generation_config:
+  max_output_tokens: 256
