@@ -1,0 +1,35 @@
+You are implementing DocuFlow's observability, operational controls, and end-to-end verification suite. Before starting, read design.md, the OpenAPI contract, API implementation, worker, persistence adapters, configuration, audit requirements, and existing tests.
+
+TASK: Implement structured logging, health/readiness endpoints, operational diagnostics, and a comprehensive end-to-end integration test suite for DocuFlow.
+
+Requirements:
+1. Observability & Structured Logging:
+   - Implement structured application logging across the API, application services, worker, and processing components.
+   - Propagate `trace_id` (and `document_id` where applicable) across all processing stages, including component, event, timestamp, and outcome metadata.
+   - Keep application logs strictly distinct from the audit trail, ensuring logs are suitable for local execution and testing.
+   - Document and validate runtime configuration.
+
+2. Health & Operational Diagnostics:
+   - Implement API health and readiness endpoints that distinguish basic application availability from worker/pipeline readiness.
+   - Expose safe operational diagnostics covering queue capacity, pending work, worker status, processing failures, recovery events, rate-limit settings, and runtime configuration.
+
+3. End-to-End Integration & System Verification:
+   - Build an automated integration test suite using a clean local runtime directory and synthetic fixtures, plus a repeatable end-to-end demonstration.
+   - Verify the full lifecycle: submission, API validation, document resolution/verification, queueing, worker consumption, mock classification, extraction routing/validation, result persistence (ensuring results are only exposed once persisted), status polling, and result retrieval.
+   - Cover multi-document requests, business findings/review-required outcomes, audit completeness/trace correlation, OpenAPI contract compliance, and confirm mock components make zero external calls.
+   - Test edge cases and resilience: duplicate trace IDs, rate limiting, queue capacity/backpressure, individual/aggregate size limits, unsupported/invalid documents, path traversal prevention, bounded retries, and worker restart recovery.
+
+4. Final Checks & Reporting:
+   - Run the full test suite, formatting, linting, and type checks.
+   - Report actual test counts/results, example logs, health/diagnostic behavior, verification commands, any unresolved gaps, and any deviations from design.md.
+
+DoNot:
+- Introduce external monitoring platforms, cloud logging infrastructure, or external test dependencies.
+- Implement authentication.
+- Log or expose sensitive document contents, extracted values, secrets, or unnecessary internal filesystem paths.
+- Duplicate the audit trail inside application logs.
+- Use real sensitive documents in tests or fixtures.
+- Weaken validation/security checks or modify implementation solely to force tests to pass without investigating root causes.
+- Claim tests passed if they were not actually executed.
+
+Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)

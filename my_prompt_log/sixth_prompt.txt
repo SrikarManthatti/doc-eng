@@ -1,0 +1,37 @@
+TASK: Implement DocuFlow's end-to-end processing pipeline across three decoupled components according to `design.md`: (1) the request intake application service, (2) the standalone single-consumer background worker and orchestration service, and (3) the deterministic mock document classifier.
+
+Requirements:
+- Context: Review `design.md`, domain models, API layer, filesystem adapters (queue, ledger, result store, audit writer), and the document verification pipeline.
+- Intake Service:
+  - Implement intake orchestration behind existing API endpoints, returning a typed HTTP 202 acceptance response.
+  - Enforce unique `trace_id` validation (reject duplicates without overwriting), aggregate request limits, and document verification before acceptance.
+  - Enforce queue capacity using persisted queue/ledger state; implement backpressure by returning structured capacity errors mapped to HTTP responses.
+  - Persist initial ledger state and enqueue atomically/consistently (no partial states on failure) so requests survive restarts.
+- Background Worker:
+  - Build a configurable, standalone worker entry point independent of the running FastAPI app.
+  - Implement a single-consumer polling loop that safely claims and sequentially processes one request at a time.
+  - Execute the full lifecycle: claim -> update operational state -> load metadata -> verify & classify documents -> update states -> persist results -> audit -> mark terminal state.
+  - Handle graceful shutdown and crash recovery without losing claimed work, distinguishing technical failures from business review findings.
+  - Emit structured logs propagating `trace_id` across all stages.
+- Deterministic Mock Classifier:
+  - Implement the domain classification interface supporting all `design.md` categories using deterministic rules/fixtures (invoked only after document verification succeeds, feeding downstream extraction routing).
+  - Return a typed outcome with category, status, simulated confidence, versioned mock metadata, and findings.
+  - Emit audit events containing `trace_id`, `document_id`, duration, estimated token counts, and clearly labelled mock prompt/response evidence.
+- Architecture & Verification:
+  - Keep orchestration in the application layer, decoupled from FastAPI and infrastructure details.
+  - Write unit/integration tests covering happy paths, duplicates, capacity backpressure, unclassified docs, crashes/recovery, and graceful shutdown.
+  - Before finishing: run all tests and checks, summarize intake/worker/classifier semantics, report recovery/shutdown limitations, and list any deviations from `design.md`.
+- Prompts:
+  - Create a prompt folder in the repository and store the classification prompts that will be using, keep them easy and simple to match invoice and payslip for now. 
+  - Prompts should be defined in yaml with id, version, model name, prompttext, generation_config
+
+DoNot:
+- make real LLM, AI provider, or external network API calls, or require credentials.
+- introduce nondeterministic/probabilistic behavior in the mock classifier.
+- implement document extraction logic.
+- bypass the document verification service.
+- implement multiple concurrent worker consumers or distributed transactions/infrastructure.
+- leak FastAPI dependencies or infrastructure logic into application services or the classifier.
+
+
+ Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)

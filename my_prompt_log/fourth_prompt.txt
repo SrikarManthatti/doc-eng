@@ -1,0 +1,27 @@
+You are implementing DocEng domain layer, and application interfaces.
+Read Design.md, and openapi contract and existing project structure.
+
+TASK: Implement filesystem persistence adapters for the ledger, queue, results and audit trail.
+
+Requirements:
+1. implement, ledger adapter for process operationa nd document state
+2. Implement adapart for filesystem based queue, result storage adapter, audit event writer(lets think about whether it is appended only or how while implemetn ask me if you have any questions. I am thinkng audit trail for one each step (verification, classification, extraction))
+3. use the layout and persistent defgined in the design.md, safe persistent operations, atomic writes.
+4. unique traceid registration and duplicate detection, and also ensure queu claiming is safe for current single consumer architecture
+5. ledger, queue, results, and audit responsibilits are separate
+6. Audit eveents must contain trace, documentid, event type, timestamp, outcome, llm request and response and other token info
+7.  Filesystem paths are derived safely from indentifier and ocnifgurations, and also make sure interfcaces are implemented from domain//application layer
+8. new decision made, audit might cntains sensitive info no problem we will assume appropiate security and access for who can access audit records to reverify what llm reasnoning requet and rsponse is 
+
+Donot:
+1. introduce anything new (db, cloud, extenral provider etc.,)
+
+Acceptance:
+1. requests, queue entries, results and ledger state persist. Results should be retrieavble also
+2. no unnecessary placeholder layer or abstractions
+ 3. No todo or unnecessary notes in the comments or docsttrings
+ 4. No duplicated or unnecessary tests that are already tested. 
+
+ Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)
+
+ Ask me any questions you have for decision makings

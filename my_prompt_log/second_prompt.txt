@@ -1,0 +1,34 @@
+You are implementing fastapi api layer for doceng
+read design.md, openapi contract, proejct structure before implementing anything
+TASK: implement fastapi app, and endpoints
+
+Requirements:
+1. Implement the fastapi application with a clean separation between api routs, dependencies, request, response schema,s and application services
+2. implement post for /v1/document-requests, get for /v1/document-requests/{trace-id}, get for /v1/document-requess/{trace-id}/result
+3. follow openapi contract, ensure generated api schema is consistent with contract
+4. validate incoming request schemas, trace_id (uuid), document reference and reqiest, handle any duplicate traceids, through correct service and return 409 with trace_id_already_exists 
+5. return 202 accepted requests (success), not a synchroous processign response
+6. implemenet consistent and appropiate error handling
+7. ratelimiting: use a config local rate limiter, ratelimiting applies through the requestor-id, return http 429 a structured error when exceeded.
+8. enfore document size to 1 mb, and total document size to be 10 mb in the trequest, these are again via confihguration
+9. Enforce aggregate document-reference/request constraints where possible at intake, while leaving actual document resolution and file inspection to the verification component. Queue-capacity checks must be performed through an application abstraction, not by directly manipulating filesystem queue internals in route handlers
+10. ensure api doesnt perform anu classification or extraction. Status and result endpoints read through correct services
+11. endpoint logic should be thin, use dependency injection for services and configuration
+12. api should be testable without startign external service
+
+Donot:
+1. Implement the worker logic yet
+2. No classification or extraction to be implemented yet
+3. no external reference to infrastructure and no cloud storage connectors now
+4. follow dsign.md and contract
+
+Acceptance:
+1. Endpoints are implemented, request and response schemsa are validated
+2. api responses match the contract
+3. ratelimitng sliding is working adn is configurable
+4. Queue capacity is checked through a proper application boundary.
+5. api routes remain thin and maintainable, api tests cover succes, validation errors, rate limits, duplicates, and capacity rejection
+6. no unnecessary placeholder layer or abstractions
+7. No todo or unnecessary notes in the comments or docsttrings
+8. No duplicated or unnecessary tests that are already tested. 
+Update the readme.md (if necessary) and also agentic-workflow.md (read agentic-workflow log first.)

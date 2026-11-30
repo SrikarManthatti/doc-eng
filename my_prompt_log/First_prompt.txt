@@ -1,0 +1,41 @@
+You are the lead AI Software engineer responsible for establishing the DocEng project. 
+
+Go through the existing design.md thoroughly before making nay changes. Don't independently take decisions or redesign teh system.
+
+Task: Verify the initial project scaffold, create API contract, developer tooling and doundational documentation. 
+
+Required:
+1. Create a clean, maintainable Python project structure appropriate for the modular-monolith architecture described in design.md.
+2. Use python, fastapi, pydantic and tools recommended
+3. Establish config, dependancy management, linting (proper import linting also), formatting, typechecks, and tests
+4. OpenAPI Spec:
+Input schema
+- Request contains, trace_id, requestor-id (probably as a header values), envelope should contain documents list, additional_info
+4.1 documents lists contains, document id, storage_info (identifier gcs, s3, local and path), document_type (define with payslips, invoice for now), 
+4.2 additional info is a free form dictionary users, can provide any info in this
+4.3 as mentioned supported storage are local_filesystem, s3, gcs
+4.4 request acceptance respone, and structured error responses
+4.5 duplicate documentid ahdnling
+4.6. validtion, rate-limtiing, 
+4.7 status and result endpoints
+Output schema:
+4.1 everything in teh input schema with two new objects within each document_list (extracted_info a dictionary), errors (document level and entire request level)
+5. Ensure API Contracts reflect design, not implement s3 and gcs connectors
+6. Create a project structure for domain, API, application orchestration, infrastructure adapters, worker and tests, without implementing the processing workflow yet.
+7. Include a minimal application entry point only if needed to validate the scaffold and also miniaml tests to verify the scaffold level functionality
+
+DONOT:
+1. implement full processing pipeline
+2. introduce a db, redisc, kafka, pubsub, cloud infra etc.,
+3. implement real llm calls, and any s3 or gcs connectors
+4. Avoid unnecessary dependencies
+
+Acceptance:
+1. Project install cleanly, scaffold is importable
+2. configuration is clearly defined
+3. openapi contract is valid and consistent 
+4. no unnecessary placeholder layer or abstractions
+5. No todo or unnecessary notes in the comments or docsttrings
+6. No duplicated or unnecessary tests that are already tested. 
+
+Update the readme.md and also agentic-workflow.md (read agentic-workflow log first.)

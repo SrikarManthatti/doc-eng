@@ -1,0 +1,81 @@
+You are responsible for the final DocuFlow documentation and developer handover.
+
+Read design.md, the actual implementation, tests, existing documentation and final review findings.
+
+TASK: Finalise Doceng documentation, local demonstration and implementation handover.
+
+Requirements:
+
+1. Update README.md to reflect the actual implemented system.
+2. Document:
+   - Project purpose.
+   - Architecture overview.
+   - Project structure.
+   - Installation.
+   - Configuration.
+   - Running the API.
+   - Running the worker.
+   - Supported document formats.
+   - Request submission.
+   - Status polling.
+   - Result retrieval.
+   - Error handling.
+   - Rate limits.
+   - Queue capacity.
+   - Document and request size limits.
+   - Retry and recovery behavior.
+   - Logging and audit.
+   - Testing and verification.
+   - Limitations.
+3. Update intent.md to reflect implemented scope and any scope changes.
+4. Update design.md only where the implementation or approved design changes warrant it. Preserve the architectural intent.
+5. Update architecture.md with the implemented architecture and component boundaries.
+6. Update agentic-workflow.md with the actual development workflow and implementation tasks.
+7. Update verify.md with:
+   - Commands.
+   - Checks.
+   - Test results.
+   - Known gaps.
+   - Local verification versus CI verification.
+8. Update operate.md with:
+   - API startup.
+   - Worker startup.
+   - Configuration.
+   - Logging.
+   - Troubleshooting.
+   - Recovery.
+   - Runtime-directory handling.
+9. Update decisions.md with actual decisions and deviations.
+10. Create a repeatable demo using synthetic documents.
+11. Ensure the demo demonstrates:
+    - Successful request.
+    - Multi-document request where supported.
+    - Status polling.
+    - Result retrieval.
+    - Classification-driven extraction.
+    - Audit evidence.
+    - At least one failure or review-required outcome.
+12. Ensure setup and demo commands are accurate and tested.
+13. Document limitations and future improvements without claiming they are implemented.
+
+Constraints:
+- Do not invent test results.
+- Do not claim production readiness.
+- Do not claim real LLM integration.
+- Do not claim cloud storage implementation.
+- Do not conceal outstanding issues.
+- Ensure documentation matches the code.
+
+Acceptance criteria:
+- Documentation matches the actual implementation.
+- A developer can run the project from a clean checkout.
+- API and worker startup instructions are clear.
+- The demo is repeatable.
+- Verification results are accurate.
+- Limitations are documented.
+
+Before finishing:
+- Run the documented setup and demo where possible.
+- Report actual results.
+- Summarise final documentation changes.
+- Provide outstanding issues and recommendations.

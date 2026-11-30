@@ -1,0 +1,13 @@
+You are an engineer working on the DocEng project, we have an initial project work with successful working endpoitns. However there is no structured logging as of now.
+TASK: Implement structured logging for the changes
+
+Requirements:
+
+Logging should enabled and created for the project repository
+Every log statement should ahve the trace_id and requestor_id printed that will help us identify the requests
+Use appropiate logging format, and loggign levels. LogLevel Info to be used, and it should be configurable
+Donot:
+
+Update anything else apart from implementing logging
+Lets keep it light not implement any unit tests for logging unless it is super necessary
+Update agentic-workflow.md (read agentic-workflow log first.)
